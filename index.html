@@ -20,7 +20,7 @@
       position: fixed;
       top: 16px;
       left: 16px;
-      width: 300px;
+      width: 315px;
       max-height: calc(100vh - 32px);
       overflow: auto;
       padding: 18px;
@@ -44,23 +44,57 @@
       font-size: 12px;
     }
 
-    #stats {
+    #stats, #spawn-panel {
       padding: 10px 12px;
       margin-bottom: 12px;
       border-radius: 9px;
       background: #ffffff0b;
       font-size: 13px;
-      line-height: 1.7;
+      line-height: 1.65;
+    }
+
+    #spawn-panel {
+      display: grid;
+      gap: 8px;
+    }
+
+    .panel-title {
+      font-weight: 650;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #9eb8b3;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    select, input[type="text"] {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid #ffffff25;
+      border-radius: 6px;
+      background: #0b1716;
+      color: #edf7f5;
+      font-size: 12px;
     }
 
     .agent {
       display: grid;
       grid-template-columns: 9px 1fr;
       gap: 9px;
-      padding: 7px 0;
+      padding: 7px 6px;
       border-bottom: 1px solid #ffffff0d;
+      border-radius: 6px;
       font-size: 12px;
+      cursor: pointer;
     }
+
+    .agent:hover { background: #ffffff0d; }
+    .agent.active { background: #69f5db1f; }
 
     .dot {
       width: 8px;
@@ -76,34 +110,63 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      margin: 14px 0 10px;
+      margin: 12px 0;
     }
 
     button {
       padding: 7px 12px;
       border: 1px solid #ffffff25;
       border-radius: 7px;
-      background: #ffffff10;
+      background: #ffffff14;
       color: white;
+      font-size: 12px;
       cursor: pointer;
     }
 
-    button:hover { background: #ffffff20; }
-    input { width: 105px; }
+    button:hover { background: #ffffff26; }
+    button.danger { background: #ff647228; border-color: #ff647255; }
+    button.danger:hover { background: #ff647244; }
+    input[type="range"] { width: 110px; }
 
     #hint, #selected {
       position: fixed;
       z-index: 2;
-      padding: 9px 13px;
-      border-radius: 9px;
-      background: #10201ddb;
+      padding: 10px 14px;
+      border: 1px solid #ffffff26;
+      border-radius: 10px;
+      background: #10201ee8;
+      backdrop-filter: blur(10px);
       color: #d5e5e1;
       font-size: 12px;
-      pointer-events: none;
     }
 
-    #hint { right: 16px; top: 16px; }
-    #selected { right: 16px; bottom: 16px; display: none; }
+    #hint { right: 16px; top: 16px; pointer-events: none; }
+
+    #selected {
+      right: 16px;
+      bottom: 16px;
+      width: 260px;
+      display: none;
+    }
+
+    #selected-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    #selected-status {
+      color: #a5bbb6;
+      margin-bottom: 10px;
+      line-height: 1.4;
+    }
+
+    #selected-actions {
+      display: grid;
+      gap: 8px;
+    }
   </style>
 
   <script type="importmap">
@@ -119,9 +182,33 @@
 <body>
   <section id="hud">
     <h1>Agent Valley</h1>
-    <div class="subtitle">A tiny autonomous society • Click an agent to inspect it</div>
+    <div class="subtitle">Click any agent in 3D or the roster to assign tasks</div>
 
     <div id="stats"></div>
+
+    <div id="spawn-panel">
+      <div class="panel-title">Add New Agent</div>
+      <div class="row">
+        <select id="new-role">
+          <option value="Scout">Scout</option>
+          <option value="Harvester">Harvester</option>
+          <option value="Builder">Builder</option>
+          <option value="Guard">Guard</option>
+          <option value="Medic">Medic</option>
+        </select>
+        <input id="new-name" type="text" placeholder="Name (optional)" maxlength="18" />
+      </div>
+      <select id="new-task">
+        <option value="auto">Task: Role Default</option>
+        <option value="survey">Task: Survey Sector</option>
+        <option value="gather">Task: Gather Crystals</option>
+        <option value="build">Task: Build Structures</option>
+        <option value="patrol">Task: Patrol Base</option>
+        <option value="diagnose">Task: Run Diagnostics</option>
+        <option value="hold">Task: Hold Position</option>
+      </select>
+      <button id="add-agent">+ Add Agent</button>
+    </div>
 
     <div class="controls">
       <button id="pause">Pause</button>
@@ -134,7 +221,26 @@
   </section>
 
   <div id="hint">Drag to orbit • Scroll to zoom • Right-drag to pan</div>
-  <div id="selected"></div>
+
+  <div id="selected">
+    <div id="selected-header">
+      <strong id="selected-title"></strong>
+      <button id="close-selected" style="padding:2px 7px">✕</button>
+    </div>
+    <div id="selected-status"></div>
+    <div id="selected-actions">
+      <select id="selected-task">
+        <option value="auto">Task: Role Default</option>
+        <option value="survey">Task: Survey Sector</option>
+        <option value="gather">Task: Gather Crystals</option>
+        <option value="build">Task: Build Structures</option>
+        <option value="patrol">Task: Patrol Base</option>
+        <option value="diagnose">Task: Run Diagnostics</option>
+        <option value="hold">Task: Hold Position</option>
+      </select>
+      <button id="remove-agent" class="danger">Remove Agent</button>
+    </div>
+  </div>
 
   <script type="module">
     import * as THREE from "three";
@@ -236,11 +342,21 @@
       scene.add(tree);
     }
 
+    const ROLE_CONFIG = {
+      Scout: { color: 0x38d9ff, speed: 2.8, defaultTask: "survey" },
+      Harvester: { color: 0xffbd45, speed: 1.9, defaultTask: "gather" },
+      Builder: { color: 0xb78aff, speed: 1.55, defaultTask: "build" },
+      Guard: { color: 0xff6472, speed: 1.8, defaultTask: "patrol" },
+      Medic: { color: 0x62ed94, speed: 2.25, defaultTask: "diagnose" },
+      Coordinator: { color: 0xf4f7ff, speed: 0, defaultTask: "coordinate" }
+    };
+
     const agents = [];
     const resources = [];
     const buildings = [];
     let materials = 2;
     let elapsed = 0;
+    let nextAgentId = 1;
 
     const totalSites = 6;
     const constructionSites = [
@@ -289,7 +405,13 @@
       return sprite;
     }
 
-    function createAgent(role, name, color, position, phase = 0) {
+    function nextRoleName(role) {
+      const count = agents.filter(a => a.role === role).length + 1;
+      return `${role}-${count}`;
+    }
+
+    function createAgent(role, name, position, phase = 0, task = "auto") {
+      const { color, speed } = ROLE_CONFIG[role];
       const group = new THREE.Group();
       group.position.copy(position);
 
@@ -320,18 +442,14 @@
       group.add(makeLabel(name));
       scene.add(group);
 
-      const speeds = {
-        Scout: 2.8,
-        Harvester: 1.9,
-        Builder: 1.55,
-        Guard: 1.8,
-        Medic: 2.25,
-        Coordinator: 0
-      };
-
       const agent = {
-        role, name, color, group,
-        speed: speeds[role],
+        id: nextAgentId++,
+        role,
+        name,
+        color,
+        group,
+        speed,
+        task,
         state: "Initializing",
         target: null,
         targetSite: null,
@@ -348,25 +466,25 @@
       return agent;
     }
 
-    const specs = [
-      ["Scout", "Scout-1", 0x38d9ff],
-      ["Scout", "Scout-2", 0x38d9ff],
-      ["Harvester", "Harvester-1", 0xffbd45],
-      ["Harvester", "Harvester-2", 0xffbd45],
-      ["Harvester", "Harvester-3", 0xffbd45],
-      ["Builder", "Builder-1", 0xb78aff],
-      ["Builder", "Builder-2", 0xb78aff],
-      ["Guard", "Guard-1", 0xff6472],
-      ["Guard", "Guard-2", 0xff6472],
-      ["Medic", "Medic-1", 0x62ed94],
-      ["Coordinator", "Coordinator", 0xf4f7ff]
+    const initialSpecs = [
+      ["Scout", "Scout-1"],
+      ["Scout", "Scout-2"],
+      ["Harvester", "Harvester-1"],
+      ["Harvester", "Harvester-2"],
+      ["Harvester", "Harvester-3"],
+      ["Builder", "Builder-1"],
+      ["Builder", "Builder-2"],
+      ["Guard", "Guard-1"],
+      ["Guard", "Guard-2"],
+      ["Medic", "Medic-1"],
+      ["Coordinator", "Coordinator"]
     ];
 
     let guardCount = 0;
-    const totalGuards = specs.filter(([role]) => role === "Guard").length;
+    const totalGuards = initialSpecs.filter(([role]) => role === "Guard").length;
 
-    specs.forEach(([role, name, color], index) => {
-      const angle = index / specs.length * Math.PI * 2;
+    initialSpecs.forEach(([role, name], index) => {
+      const angle = index / initialSpecs.length * Math.PI * 2;
       const radius = role === "Coordinator" ? 0 : 3.5 + Math.random() * 2;
       const phase = role === "Guard"
         ? (guardCount++ / totalGuards) * Math.PI * 2
@@ -375,7 +493,6 @@
       createAgent(
         role,
         name,
-        color,
         new THREE.Vector3(
           Math.cos(angle) * radius,
           0,
@@ -468,18 +585,43 @@
       buildings.push(group);
     }
 
+    function releaseClaimedSite(agent) {
+      if (agent.targetSite && agent.targetSite.claimedBy === agent) {
+        agent.targetSite.claimedBy = null;
+      }
+      agent.targetSite = null;
+    }
+
     function updateAgent(agent, dt) {
       const position = agent.group.position;
+      const activeTask = agent.task === "auto"
+        ? ROLE_CONFIG[agent.role].defaultTask
+        : agent.task;
 
-      if (agent.role === "Scout") {
+      if (activeTask !== "build") {
+        releaseClaimedSite(agent);
+      }
+
+      if (activeTask === "coordinate") {
+        agent.state = `Coordinating ${agents.length - 1} field agents`;
+        return;
+      }
+
+      if (activeTask === "hold") {
+        agent.state = "Holding position (standby)";
+        return;
+      }
+
+      if (activeTask === "survey") {
         if (!agent.target || distanceXZ(position, agent.target) < 0.6) {
           agent.target = randomDestination();
         }
         moveToward(agent, agent.target, dt);
         agent.state = `Surveying sector ${agent.target.x.toFixed(0)}, ${agent.target.z.toFixed(0)}`;
+        return;
       }
 
-      if (agent.role === "Harvester") {
+      if (activeTask === "gather") {
         if (agent.carrying >= 2) {
           const distance = moveToward(agent, basePosition, dt);
           agent.state = `Delivering ${agent.carrying} crystals`;
@@ -511,9 +653,10 @@
             }
           }
         }
+        return;
       }
 
-      if (agent.role === "Builder") {
+      if (activeTask === "build") {
         agent.cooldown = Math.max(0, agent.cooldown - dt);
 
         if (!agent.targetSite || agent.targetSite.built) {
@@ -550,9 +693,10 @@
             agent.state = "Preparing to build";
           }
         }
+        return;
       }
 
-      if (agent.role === "Guard") {
+      if (activeTask === "patrol") {
         const angle = elapsed * 0.25 + agent.phase;
         const patrolPoint = new THREE.Vector3(
           Math.cos(angle) * 6.7,
@@ -561,9 +705,10 @@
         );
         moveToward(agent, patrolPoint, dt);
         agent.state = "Patrolling headquarters";
+        return;
       }
 
-      if (agent.role === "Medic") {
+      if (activeTask === "diagnose") {
         const patients = agents.filter(
           other => other !== agent && other.role !== "Coordinator"
         );
@@ -581,19 +726,35 @@
           } else {
             agent.state = `Moving to ${patient.name}`;
           }
+        } else {
+          agent.state = "No field agents to inspect";
         }
-      }
-
-      if (agent.role === "Coordinator") {
-        agent.state = `Coordinating ${agents.length - 1} field agents`;
       }
     }
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    const selected = document.getElementById("selected");
+    const selectedPanel = document.getElementById("selected");
+    const selectedTitle = document.getElementById("selected-title");
+    const selectedStatus = document.getElementById("selected-status");
+    const selectedTask = document.getElementById("selected-task");
+    const removeAgentBtn = document.getElementById("remove-agent");
     let selectedAgent = null;
     let pointerDownPos = { x: 0, y: 0 };
+
+    function selectAgent(agent) {
+      selectedAgent = agent;
+      if (agent) {
+        selectedPanel.style.display = "block";
+        selectedTitle.textContent = `${agent.name} — ${agent.role}`;
+        selectedTask.value = agent.task;
+        selectedTask.disabled = agent.role === "Coordinator";
+        removeAgentBtn.style.display = agent.role === "Coordinator" ? "none" : "block";
+      } else {
+        selectedPanel.style.display = "none";
+      }
+      updateUI();
+    }
 
     function updateUI() {
       document.getElementById("stats").innerHTML =
@@ -602,8 +763,9 @@
         `Buildings: ${buildings.length} / ${totalSites}<br>` +
         `Active agents: ${agents.length}`;
 
-      document.getElementById("roster").innerHTML = agents.map(agent => `
-        <div class="agent">
+      const roster = document.getElementById("roster");
+      roster.innerHTML = agents.map(agent => `
+        <div class="agent${agent === selectedAgent ? " active" : ""}" data-id="${agent.id}">
           <span class="dot" style="background:#${agent.color.toString(16).padStart(6, "0")}"></span>
           <div>
             <div class="agent-name">${agent.name} · ${agent.role}</div>
@@ -613,14 +775,63 @@
       `).join("");
 
       if (selectedAgent) {
-        selected.style.display = "block";
-        selected.innerHTML =
-          `<strong>${selectedAgent.name}</strong> — ${selectedAgent.role}<br>${selectedAgent.state}`;
-      } else {
-        selected.style.display = "none";
+        selectedStatus.textContent = selectedAgent.state;
       }
     }
 
+    // Roster click to select agent
+    document.getElementById("roster").addEventListener("click", event => {
+      const row = event.target.closest(".agent");
+      if (!row) return;
+      const id = Number(row.dataset.id);
+      const agent = agents.find(a => a.id === id) || null;
+      selectAgent(agent);
+    });
+
+    // Spawn new agent controls
+    document.getElementById("add-agent").addEventListener("click", () => {
+      const role = document.getElementById("new-role").value;
+      const nameInput = document.getElementById("new-name");
+      const task = document.getElementById("new-task").value;
+      const name = nameInput.value.trim() || nextRoleName(role);
+      const angle = Math.random() * Math.PI * 2;
+      const radius = 3.2 + Math.random() * 1.8;
+
+      const agent = createAgent(
+        role,
+        name,
+        new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius),
+        Math.random() * Math.PI * 2,
+        task
+      );
+      nameInput.value = "";
+      selectAgent(agent);
+    });
+
+    // Reassign task on selected agent
+    selectedTask.addEventListener("change", event => {
+      if (!selectedAgent) return;
+      selectedAgent.task = event.target.value;
+      selectedAgent.target = null;
+      selectedAgent.resource = null;
+      updateUI();
+    });
+
+    // Remove selected agent
+    removeAgentBtn.addEventListener("click", () => {
+      if (!selectedAgent || selectedAgent.role === "Coordinator") return;
+      releaseClaimedSite(selectedAgent);
+      scene.remove(selectedAgent.group);
+      const idx = agents.indexOf(selectedAgent);
+      if (idx !== -1) agents.splice(idx, 1);
+      selectAgent(null);
+    });
+
+    document.getElementById("close-selected").addEventListener("click", () => {
+      selectAgent(null);
+    });
+
+    // 3D click selection
     renderer.domElement.addEventListener("pointerdown", event => {
       pointerDownPos = { x: event.clientX, y: event.clientY };
     });
@@ -630,7 +841,7 @@
         event.clientX - pointerDownPos.x,
         event.clientY - pointerDownPos.y
       );
-      if (moved > 6) return; // Ignore orbit drags
+      if (moved > 6) return;
 
       pointer.x = event.clientX / innerWidth * 2 - 1;
       pointer.y = -(event.clientY / innerHeight) * 2 + 1;
@@ -641,9 +852,9 @@
         true
       );
 
-      selectedAgent = hits.find(hit => hit.object.userData.agent)
+      const hitAgent = hits.find(hit => hit.object.userData.agent)
         ?.object.userData.agent || null;
-      updateUI();
+      selectAgent(hitAgent);
     });
 
     let paused = false;

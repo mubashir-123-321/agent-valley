@@ -12,7 +12,8 @@ An interactive 3D autonomous multi-agent simulation built with **Three.js** in a
   - **Medic (`Medic-1`):** Cycles through field agents, moving from teammate to teammate to run diagnostics.
   - **Coordinator:** Oversees the field agents from Headquarters.
 - **Live HUD & Roster:** Tracks total harvested materials, completed buildings (`0 / 6`), and real-time status updates for every agent.
-- **Interactive 3D Inspection:** Click any agent in the 3D scene to inspect its role and live status (click empty ground to dismiss).
+- **Spawn Custom Agents:** Add new agents (`Scout`, `Harvester`, `Builder`, `Guard`, or `Medic`) with a custom name and starting task directly from the HUD.
+- **Dynamic Task Assignment & Inspection:** Click any agent in the 3D scene or roster to inspect its live status, reassign its task on the fly (`Survey Sector`, `Gather Crystals`, `Build Structures`, `Patrol Base`, `Run Diagnostics`, or `Hold Position`), or remove it.
 - **Simulation Controls:** Pause/resume the simulation or adjust speed from `0.25x` to `3x`, with full orbit, zoom, and pan camera controls.
 
 ## Tech Stack
