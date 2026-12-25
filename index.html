@@ -65,6 +65,73 @@
       line-height: 1.65;
     }
 
+    /* Phase V3 dashboard strip: busy / done / queue at a glance. */
+    #dashboard-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .dash-cell {
+      padding: 8px 6px;
+      border: 1px solid #38d9ff2b;
+      border-radius: 9px;
+      background: #0d1b24b8;
+      text-align: center;
+    }
+
+    .dash-value {
+      display: block;
+      font-size: 18px;
+      font-weight: 750;
+      color: #a5f3fc;
+      line-height: 1.15;
+    }
+
+    .dash-label {
+      display: block;
+      margin-top: 2px;
+      font-size: 10px;
+      font-weight: 650;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: #9eb8b3;
+    }
+
+    /* Phase V3 toast notifications (task done / error / deployed). */
+    #toasts {
+      position: fixed;
+      top: 64px;
+      right: 16px;
+      z-index: 3;
+      display: grid;
+      gap: 8px;
+      width: min(320px, calc(100vw - 24px));
+      pointer-events: none;
+    }
+
+    .toast {
+      padding: 10px 12px;
+      border: 1px solid #ffffff26;
+      border-left: 4px solid #38d9ff;
+      border-radius: 10px;
+      background: #14191ef2;
+      box-shadow: 0 12px 36px #0005;
+      backdrop-filter: blur(10px);
+      color: #e6f4f1;
+      font-size: 12px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+      opacity: 1;
+      transform: translateY(0);
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    .toast.done { border-left-color: #34d399; }
+    .toast.error { border-left-color: #fb7185; }
+    .toast.leaving { opacity: 0; transform: translateY(-6px); }
+
     #spawn-panel {
       display: grid;
       gap: 8px;
@@ -190,6 +257,7 @@
 
     .controls {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 10px;
       margin: 12px 0;
@@ -274,6 +342,7 @@
       #hint { display: none; }
       #selected { right: 12px; bottom: 12px; max-height: 58vh; }
       #task-board, #activity-log { max-height: 180px; }
+      #toasts { top: 12px; right: 12px; width: min(240px, 52vw); }
     }
   </style>
 
@@ -303,6 +372,21 @@
         Data Cores: <span id="stat-materials">0</span><br>
         AI Modules: <span id="stat-buildings">0 / 6</span><br>
         Active Staff: <span id="stat-agents">0</span>
+      </div>
+
+      <div id="dashboard-strip" aria-label="Live dashboard">
+        <div class="dash-cell">
+          <span class="dash-value" id="dash-busy">0 / 0</span>
+          <span class="dash-label">Agents busy</span>
+        </div>
+        <div class="dash-cell">
+          <span class="dash-value" id="dash-done">0</span>
+          <span class="dash-label">Tasks done</span>
+        </div>
+        <div class="dash-cell">
+          <span class="dash-value" id="dash-queue">0</span>
+          <span class="dash-label">In queue</span>
+        </div>
       </div>
 
       <div id="spawn-panel">
@@ -335,6 +419,7 @@
         <label style="font-size:12px">
           Speed <input id="speed" type="range" min="0.25" max="3" step="0.25" value="1">
         </label>
+        <button id="theme-toggle" type="button" aria-pressed="false">🌙 Night</button>
       </div>
 
       <div class="panel-section">
@@ -353,6 +438,8 @@
   </section>
 
   <div id="hint">Drag to orbit • Scroll to zoom • Right-drag to pan</div>
+
+  <div id="toasts" aria-live="polite" aria-label="Notifications"></div>
 
   <div id="selected">
     <div id="selected-header">
@@ -450,8 +537,10 @@
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
 
-    // Architectural studio lighting
-    scene.add(new THREE.HemisphereLight(0xf8fafc, 0x9aa3ad, 0.85));
+    // Architectural studio lighting (references kept for the V3
+    // day/night toggle, which only retunes these existing lights).
+    const hemisphere = new THREE.HemisphereLight(0xf8fafc, 0x9aa3ad, 0.85);
+    scene.add(hemisphere);
 
     const sun = new THREE.DirectionalLight(0xfff5e6, 2.1);
     sun.position.set(16, 30, 14);
@@ -547,11 +636,20 @@
       return tex;
     }
 
+    // Phase V3: desk/wall monitors share one canvas texture that is
+    // redrawn at a throttled rate with live charts + task text, instead
+    // of the old static picture. Refs are kept here for that redraw.
+    let monitorCanvas = null;
+    let monitorCtx = null;
+    let monitorTexture = null;
+
     function makeMonitorTexture() {
       const c = document.createElement("canvas");
       c.width = 256;
       c.height = 160;
       const ctx = c.getContext("2d");
+      monitorCanvas = c;
+      monitorCtx = ctx;
       ctx.fillStyle = "#0b192c";
       ctx.fillRect(0, 0, 256, 160);
       ctx.fillStyle = "#173558";
@@ -569,6 +667,7 @@
       ctx.fillRect(10, 104, 110, 46);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
+      monitorTexture = tex;
       return tex;
     }
 
@@ -959,9 +1058,12 @@
     hqPad.position.y = 0.05;
     scene.add(hqPad);
 
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 1.5
+    });
     const beacon = new THREE.Mesh(
       new THREE.TorusGeometry(1.2, 0.045, 8, 48),
-      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 1.5 })
+      beaconMat
     );
     beacon.rotation.x = Math.PI / 2;
     beacon.position.y = 0.12;
@@ -1001,6 +1103,28 @@
     // THREE objects) so they can be persisted to localStorage as-is.
     const tasks = [];
     const activity = [];
+
+    // Phase V3 information layer: tasks finished this session (not
+    // persisted — the Phase 1 storage schema is untouched) plus one
+    // shared stats snapshot for the dashboard strip, hologram, and
+    // live monitors so they can never disagree with each other.
+    let sessionTasksDone = 0;
+
+    function getDashboardStats() {
+      let busy = 0;
+      let queue = 0;
+      for (const agent of agents) {
+        if (agent.currentUserTask) busy++;
+        queue += agent.taskQueue.length;
+      }
+      return {
+        busy,
+        total: agents.length,
+        queue,
+        active: busy + queue,
+        done: sessionTasksDone
+      };
+    }
 
     // --- Phase V2: navigation grid + pathfinding -------------------------
     // Pure logic (no THREE) between the NAV markers so it can be extracted
@@ -1588,6 +1712,77 @@
       agent.bubble.visible = true;
     }
 
+    // Phase V3 progress bar above a working robot: one small canvas
+    // sprite per agent, redrawn at most ~4x/second and only while a
+    // user task is running (never per frame). Colour matches the V1
+    // eye/ring status: amber thinking, role colour working, green done.
+    function makeProgressSprite(agent) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 256;
+      canvas.height = 40;
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false })
+      );
+      sprite.scale.set(1.15, 0.18, 1);
+      sprite.position.y = 1.99;
+      sprite.visible = false;
+      agent.progressCanvas = canvas;
+      agent.progressCtx = canvas.getContext("2d");
+      agent.progressTexture = texture;
+      agent.progressTimer = 0;
+      agent.progressKey = "";
+      return sprite;
+    }
+
+    function drawAgentProgress(agent) {
+      const show = Boolean(agent.currentUserTask) || agent.doneFlash > 0;
+      agent.progressSprite.visible = show;
+      if (!show) {
+        agent.progressKey = "";
+        return;
+      }
+      let fraction = 1;
+      if (agent.currentUserTask && agent.workDuration > 0) {
+        fraction = THREE.MathUtils.clamp(
+          1 - agent.workTimer / agent.workDuration, 0, 1
+        );
+        // Still travelling to the desk counts as the first sliver, so
+        // the bar is never an empty mystery while "thinking".
+        const atDesk = agent.role === "Coordinator"
+          || distanceXZ(agent.group.position, agent.workPoint) < 0.4;
+        if (!atDesk) fraction = Math.max(fraction, 0.06);
+      }
+      const color = `#${statusColorHex(agent).toString(16).padStart(6, "0")}`;
+      // Quantise so identical frames skip the canvas redraw entirely.
+      const key = `${Math.round(fraction * 40)}|${color}`;
+      if (key === agent.progressKey) return;
+      agent.progressKey = key;
+
+      const ctx = agent.progressCtx;
+      const w = agent.progressCanvas.width;
+      const h = agent.progressCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = "rgba(10, 18, 26, 0.82)";
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") ctx.roundRect(2, 6, w - 4, h - 12, 12);
+      else ctx.rect(2, 6, w - 4, h - 12);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.35)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      const fillWidth = Math.max(0, (w - 12) * fraction);
+      if (fillWidth > 2) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") ctx.roundRect(6, 10, fillWidth, h - 20, 8);
+        else ctx.rect(6, 10, fillWidth, h - 20);
+        ctx.fill();
+      }
+      agent.progressTexture.needsUpdate = true;
+    }
+
     // Auto names use the (never reused) agent id, so removing an agent can
     // never produce a duplicate like two "Scout-2"s.
     function nextRoleName(role) {
@@ -1882,7 +2077,11 @@
 
       const label = makeLabel();
       const bubble = makeBubble();
-      group.add(label, bubble);
+      // Progress-bar canvas refs are stashed on a holder first because
+      // the agent object itself is assembled just below.
+      const progressHolder = {};
+      const progressSprite = makeProgressSprite(progressHolder);
+      group.add(label, bubble, progressSprite);
       scene.add(group);
 
       const agentId = Number.isInteger(options.id) ? options.id : nextAgentId;
@@ -1902,6 +2101,12 @@
         bubble,
         bubbleText: "",
         bubbleTimer: 0,
+        progressSprite,
+        progressCanvas: progressHolder.progressCanvas,
+        progressCtx: progressHolder.progressCtx,
+        progressTexture: progressHolder.progressTexture,
+        progressTimer: 0,
+        progressKey: "",
         accentMat,
         eyeMat,
         ring,
@@ -1995,6 +2200,13 @@
       if (status !== agent.visualStatus) {
         agent.visualStatus = status;
         updateAgentLabel(agent);
+      }
+
+      // V3 progress bar: throttled canvas redraw (~4x/second).
+      agent.progressTimer -= dt;
+      if (agent.progressTimer <= 0) {
+        agent.progressTimer = 0.25;
+        drawAgentProgress(agent);
       }
 
       const statusHex = statusColorHex(agent);
@@ -2267,6 +2479,397 @@
       resources.push({ mesh, active: true, respawn: 0 });
     });
 
+    // --- Phase V3: futuristic environment + information layer -----------
+    // Everything here is a non-blocking visual: floor strips lie flat,
+    // particles/hologram float, and the wall screen hangs on the wall,
+    // so the V2 navigation obstacle list needs no changes and furniture
+    // stays exactly where it was. Canvas textures (hologram, monitors)
+    // redraw on a throttle from updateUI(), never per frame.
+    let v3GlowFactor = 1; // raised at night by the day/night toggle
+
+    function noRaycast(object) {
+      object.traverse(child => { child.raycast = () => {}; });
+      return object;
+    }
+
+    // Animated emissive floor light strips along the main walkways.
+    const stripMats = [
+      { mat: new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.5, depthWrite: false }), base: 0.5, phase: 0 },
+      { mat: new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.42, depthWrite: false }), base: 0.42, phase: 2.1 },
+      { mat: new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.4, depthWrite: false }), base: 0.4, phase: 4.2 }
+    ];
+    const stripGeo = new THREE.BoxGeometry(1, 0.03, 0.09);
+    function addLightStrip(x, z, length, rotY, matIndex) {
+      const strip = new THREE.Mesh(stripGeo, stripMats[matIndex].mat);
+      strip.scale.x = length;
+      strip.position.set(x, 0.025, z);
+      strip.rotation.y = rotY;
+      strip.renderOrder = 1;
+      scene.add(noRaycast(strip));
+    }
+    // West and east walkways, cross-aisles, server aisle, front edge.
+    addLightStrip(-6.9, 2.5, 13, Math.PI / 2, 0);
+    addLightStrip(6.8, 0, 10, Math.PI / 2, 0);
+    addLightStrip(0, 3.4, 13.7, 0, 2);
+    addLightStrip(-1.75, -4.4, 10.5, 0, 0);
+    addLightStrip(7.5, -6.2, 8, 0, 1);
+    addLightStrip(0, 10.9, 24, 0, 2);
+    addLightStrip(-10.75, -5.02, 6.1, 0, 1); // conference-room edge
+    addLightStrip(12.9, 2.5, 13, Math.PI / 2, 1);
+    // Glowing ring around the HQ pad (outside the nav obstacle disc).
+    const hqGuideRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.05, 0.03, 8, 64),
+      stripMats[0].mat
+    );
+    hqGuideRing.rotation.x = Math.PI / 2;
+    hqGuideRing.position.y = 0.03;
+    hqGuideRing.renderOrder = 1;
+    scene.add(noRaycast(hqGuideRing));
+
+    // Selected agent's destination guide: a light trail along its V2
+    // cached path plus a pulsing ring at the destination. Fades out
+    // as the agent arrives and hides when it is idle.
+    const GUIDE_MAX_POINTS = 66;
+    const guidePositions = new Float32Array(GUIDE_MAX_POINTS * 3);
+    const guideGeometry = new THREE.BufferGeometry();
+    guideGeometry.setAttribute("position", new THREE.BufferAttribute(guidePositions, 3));
+    guideGeometry.setDrawRange(0, 0);
+    const guideMat = new THREE.LineBasicMaterial({
+      color: 0x22d3ee, transparent: true, opacity: 0, depthWrite: false
+    });
+    const guideLine = new THREE.Line(guideGeometry, guideMat);
+    guideLine.frustumCulled = false;
+    guideLine.renderOrder = 2;
+    guideLine.visible = false;
+    scene.add(noRaycast(guideLine));
+
+    const destinationMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee, transparent: true, opacity: 0, depthWrite: false
+    });
+    const destinationRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.34, 0.035, 8, 40),
+      destinationMat
+    );
+    destinationRing.rotation.x = Math.PI / 2;
+    destinationRing.position.y = 0.05;
+    destinationRing.renderOrder = 2;
+    destinationRing.visible = false;
+    scene.add(noRaycast(destinationRing));
+
+    function updateGuideLine() {
+      const agent = selectedAgent;
+      const path = agent?.nav.path || [];
+      const travelling = agent && path.length
+        && (agent.currentSpeed > 0.08 || agent.currentUserTask);
+      if (!travelling) {
+        guideLine.visible = false;
+        destinationRing.visible = false;
+        return;
+      }
+      const startIndex = Math.min(agent.nav.index, path.length - 1);
+      let count = 0;
+      let remaining = 0;
+      let prevX = agent.group.position.x;
+      let prevZ = agent.group.position.z;
+      guidePositions[count * 3] = prevX;
+      guidePositions[count * 3 + 1] = 0.07;
+      guidePositions[count * 3 + 2] = prevZ;
+      count++;
+      for (let i = startIndex; i < path.length && count < GUIDE_MAX_POINTS; i++) {
+        remaining += Math.hypot(path[i].x - prevX, path[i].z - prevZ);
+        prevX = path[i].x;
+        prevZ = path[i].z;
+        guidePositions[count * 3] = path[i].x;
+        guidePositions[count * 3 + 1] = 0.07;
+        guidePositions[count * 3 + 2] = path[i].z;
+        count++;
+      }
+      if (remaining < 0.18 || count < 2) {
+        guideLine.visible = false;
+        destinationRing.visible = false;
+        return;
+      }
+      const fade = THREE.MathUtils.clamp(remaining / 1.2, 0, 1);
+      const color = statusColorHex(agent);
+      guideMat.color.setHex(color);
+      guideMat.opacity = 0.9 * fade * v3GlowFactor;
+      guideGeometry.setDrawRange(0, count);
+      guideGeometry.attributes.position.needsUpdate = true;
+      guideLine.visible = true;
+
+      const destination = path[path.length - 1];
+      destinationRing.position.x = destination.x;
+      destinationRing.position.z = destination.z;
+      const pulse = 1 + Math.sin(elapsed * 5) * 0.16;
+      destinationRing.scale.set(pulse, pulse, 1);
+      destinationMat.color.setHex(color);
+      destinationMat.opacity = 0.85 * fade * v3GlowFactor;
+      destinationRing.visible = true;
+    }
+
+    // Data particles flowing busy agent -> HQ hologram -> server room
+    // (and back). One Points system, hard-capped; the active count
+    // scales with how many agents are on user tasks.
+    const PARTICLE_CAP = 240;
+    const particlePositions = new Float32Array(PARTICLE_CAP * 3);
+    const particleColors = new Float32Array(PARTICLE_CAP * 3);
+    const particleGeometry = new THREE.BufferGeometry();
+    particleGeometry.setAttribute("position", new THREE.BufferAttribute(particlePositions, 3));
+    particleGeometry.setAttribute("color", new THREE.BufferAttribute(particleColors, 3));
+    const particleMat = new THREE.PointsMaterial({
+      size: 0.1,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false
+    });
+    const dataParticles = new THREE.Points(particleGeometry, particleMat);
+    dataParticles.frustumCulled = false;
+    dataParticles.renderOrder = 3;
+    scene.add(noRaycast(dataParticles));
+
+    const HOLO_POINT = new THREE.Vector3(0, 3.1, 0);
+    const SERVER_POINT = new THREE.Vector3(7.2, 2.1, -9.1);
+    const PARTICLE_ROUTE_COLORS = [
+      new THREE.Color(0x22d3ee),
+      new THREE.Color(0xf59e0b),
+      new THREE.Color(0x34d399)
+    ];
+    let lastBusyAgents = [];
+    let activeParticleCount = 36;
+
+    function respawnParticle(particle, randomPhase = false) {
+      const busy = lastBusyAgents;
+      const route = busy.length ? Math.floor(Math.random() * 3) : (Math.random() < 0.5 ? 0 : 1);
+      const busyPoint = busy.length
+        ? busy[Math.floor(Math.random() * busy.length)].group.position
+        : HOLO_POINT;
+      if (route === 0 && busy.length) {
+        particle.from.set(busyPoint.x, 1.35, busyPoint.z);
+        particle.to.copy(HOLO_POINT);
+      } else if (route === 2 && busy.length) {
+        particle.from.copy(SERVER_POINT);
+        particle.to.set(busyPoint.x, 1.35, busyPoint.z);
+      } else {
+        particle.from.copy(HOLO_POINT);
+        particle.to.copy(SERVER_POINT);
+      }
+      const color = PARTICLE_ROUTE_COLORS[route];
+      particleColors[particle.index * 3] = color.r;
+      particleColors[particle.index * 3 + 1] = color.g;
+      particleColors[particle.index * 3 + 2] = color.b;
+      particle.t = randomPhase ? Math.random() : 0;
+      particle.speed = 0.16 + Math.random() * 0.24;
+      particle.arc = 0.35 + Math.random() * 0.55;
+    }
+
+    const particleState = [];
+    for (let i = 0; i < PARTICLE_CAP; i++) {
+      const particle = {
+        index: i,
+        t: 0,
+        speed: 0.25,
+        arc: 0.5,
+        from: new THREE.Vector3(),
+        to: new THREE.Vector3()
+      };
+      respawnParticle(particle, true);
+      particleState.push(particle);
+    }
+    particleGeometry.attributes.color.needsUpdate = true;
+
+    function updateDataParticles(step, busyAgents) {
+      lastBusyAgents = busyAgents;
+      const target = Math.min(PARTICLE_CAP, 36 + busyAgents.length * 22);
+      activeParticleCount += (target - activeParticleCount) * Math.min(1, step * 1.5);
+      const active = Math.max(0, Math.min(PARTICLE_CAP, Math.round(activeParticleCount)));
+      particleGeometry.setDrawRange(0, active);
+      particleMat.opacity = 0.85 * v3GlowFactor;
+      for (let i = 0; i < active; i++) {
+        const particle = particleState[i];
+        particle.t += step * particle.speed;
+        if (particle.t >= 1) respawnParticle(particle);
+        const t = particle.t;
+        particlePositions[i * 3] = particle.from.x + (particle.to.x - particle.from.x) * t;
+        particlePositions[i * 3 + 1] = particle.from.y
+          + (particle.to.y - particle.from.y) * t
+          + Math.sin(t * Math.PI) * particle.arc;
+        particlePositions[i * 3 + 2] = particle.from.z + (particle.to.z - particle.from.z) * t;
+      }
+      particleGeometry.attributes.position.needsUpdate = true;
+      particleGeometry.attributes.color.needsUpdate = true;
+    }
+
+    // Central hologram above the HQ core: rotating rings + wire globe
+    // + a live stats panel sprite. Purely visual; clicks pass through
+    // (it is not in the agent raycast list and raycast is disabled).
+    const hologram = new THREE.Group();
+    hologram.position.set(0, 0, 0);
+    const holoMats = [
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.55, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35, depthWrite: false, wireframe: true }),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.16, depthWrite: false })
+    ];
+    const holoRingOuter = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.025, 8, 64), holoMats[0]);
+    holoRingOuter.rotation.x = Math.PI / 2.4;
+    holoRingOuter.position.y = 2.95;
+    const holoRingInner = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.02, 8, 56), holoMats[0]);
+    holoRingInner.rotation.x = Math.PI / 1.8;
+    holoRingInner.position.y = 3.08;
+    const holoGlobe = new THREE.Mesh(new THREE.IcosahedronGeometry(0.46, 1), holoMats[1]);
+    holoGlobe.position.y = 3.02;
+    const holoBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.07, 0.2, 1.9, 16, 1, true),
+      holoMats[2]
+    );
+    holoBeam.position.y = 1.95;
+    hologram.add(holoRingOuter, holoRingInner, holoGlobe, holoBeam);
+
+    const holoCanvas = document.createElement("canvas");
+    holoCanvas.width = 512;
+    holoCanvas.height = 256;
+    const holoCtx = holoCanvas.getContext("2d");
+    const holoTexture = new THREE.CanvasTexture(holoCanvas);
+    holoTexture.colorSpace = THREE.SRGBColorSpace;
+    const holoPanel = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: holoTexture, transparent: true, depthWrite: false })
+    );
+    holoPanel.scale.set(2.7, 1.35, 1);
+    holoPanel.position.y = 3.85;
+    holoPanel.renderOrder = 3;
+    hologram.add(holoPanel);
+    scene.add(noRaycast(hologram));
+
+    function drawHologram(stats) {
+      const ctx = holoCtx;
+      ctx.clearRect(0, 0, 512, 256);
+      ctx.fillStyle = "rgba(6, 24, 36, 0.72)";
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") ctx.roundRect(6, 6, 500, 244, 22);
+      else ctx.rect(6, 6, 500, 244);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.85)";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#67e8f9";
+      ctx.font = "700 30px system-ui";
+      ctx.fillText("AGENT VALLEY HQ — LIVE", 256, 52);
+      ctx.fillStyle = "#f0fdff";
+      ctx.font = "800 64px system-ui";
+      ctx.fillText(`${stats.busy} / ${stats.total}`, 256, 128);
+      ctx.fillStyle = "#a5f3fc";
+      ctx.font = "600 25px system-ui";
+      ctx.fillText("agents busy", 256, 162);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "600 27px system-ui";
+      ctx.fillText(
+        `Active ${stats.active}   Queue ${stats.queue}   Done ${stats.done}`,
+        256, 216
+      );
+      holoTexture.needsUpdate = true;
+    }
+
+    // Live monitor content: one shared canvas for every desk monitor
+    // plus this wall screen, redrawn throttled with animated bars, a
+    // line chart, and the current task text.
+    const wallScreenFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(2.7, 1.85, 0.08),
+      darkMetalMat
+    );
+    wallScreenFrame.rotation.y = -Math.PI / 2;
+    wallScreenFrame.position.set(13.95, 2.6, 0.8);
+    scene.add(noRaycast(wallScreenFrame));
+    const wallScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.5, 1.56),
+      new THREE.MeshBasicMaterial({ map: monitorTexture })
+    );
+    wallScreen.rotation.y = -Math.PI / 2;
+    wallScreen.position.set(13.9, 2.6, 0.8);
+    scene.add(noRaycast(wallScreen));
+
+    function drawLiveMonitors(stats) {
+      if (!monitorCtx || !monitorTexture) return;
+      const ctx = monitorCtx;
+      ctx.fillStyle = "#0b192c";
+      ctx.fillRect(0, 0, 256, 160);
+      ctx.fillStyle = "#173558";
+      ctx.fillRect(0, 0, 256, 26);
+      ctx.fillStyle = "#7dd3fc";
+      ctx.font = "700 13px system-ui";
+      ctx.textAlign = "left";
+      ctx.fillText("AGENT VALLEY LIVE", 10, 18);
+      ctx.fillStyle = "#34d399";
+      ctx.beginPath();
+      ctx.arc(238, 13, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Animated activity bars; height grows with busy agents.
+      for (let i = 0; i < 8; i++) {
+        const wave = 0.5 + 0.5 * Math.sin(elapsed * 2.4 + i * 0.9);
+        const h = 12 + wave * (18 + stats.busy * 5);
+        ctx.fillStyle = i % 3 === 0 ? "#f59e0b" : "#38bdf8";
+        ctx.fillRect(12 + i * 16, 96 - h, 10, h);
+      }
+      // Line chart.
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i <= 10; i++) {
+        const x = 148 + i * 10;
+        const y = 78 - (0.5 + 0.5 * Math.sin(elapsed * 1.7 + i * 0.8)) * (20 + stats.busy * 3);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      const workingTask = tasks.find(task => task.status === "working");
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "600 12px system-ui";
+      ctx.fillText(
+        workingTask
+          ? `${workingTask.agentName}: ${truncate(workingTask.prompt, 30)}`
+          : "No active user tasks",
+        10, 118
+      );
+      ctx.fillStyle = "#93c5fd";
+      ctx.fillText(
+        `Busy ${stats.busy}/${stats.total}  Queue ${stats.queue}  Done ${stats.done}`,
+        10, 140
+      );
+      monitorTexture.needsUpdate = true;
+    }
+
+    // Immediate glow refresh for the day/night toggle (the per-frame
+    // pulse in updateV3 keeps it going while the simulation runs).
+    function refreshV3Glow() {
+      for (const strip of stripMats) {
+        strip.mat.opacity = Math.min(1, strip.base * v3GlowFactor);
+      }
+      holoMats[0].opacity = Math.min(1, 0.55 * v3GlowFactor);
+      holoMats[1].opacity = Math.min(1, 0.35 * v3GlowFactor);
+      holoMats[2].opacity = Math.min(1, 0.16 * v3GlowFactor);
+      particleMat.opacity = Math.min(1, 0.85 * v3GlowFactor);
+    }
+
+    function updateV3(step) {
+      for (const strip of stripMats) {
+        const pulse = 0.78 + 0.22 * Math.sin(elapsed * 2.2 + strip.phase);
+        strip.mat.opacity = Math.min(1, strip.base * pulse * v3GlowFactor);
+      }
+      holoRingOuter.rotation.z += step * 0.55;
+      holoRingInner.rotation.z -= step * 0.8;
+      holoGlobe.rotation.y += step * 0.7;
+      holoGlobe.rotation.x += step * 0.22;
+      holoPanel.position.y = 3.85 + Math.sin(elapsed * 1.4) * 0.05;
+      updateDataParticles(step, agents.filter(agent => agent.currentUserTask));
+      updateGuideLine();
+    }
+
+    drawHologram(getDashboardStats());
+    drawLiveMonitors(getDashboardStats());
+    refreshV3Glow();
+
     // --- Phase V2 movement controller ------------------------------------
     // Agents follow A* paths with velocity steering: acceleration and
     // deceleration easing, turn-while-moving, separation from each other,
@@ -2523,6 +3126,7 @@
       group.position.copy(position);
       scene.add(group);
       buildings.push(group);
+      showToast(`🏗️ AI module deployed (${buildings.length} / ${totalSites})`, "done");
     }
 
     function releaseClaimedSite(agent) {
@@ -2607,6 +3211,8 @@
       task.agentName = agent.name;
       task.result = mockResultFor(agent, task);
       task.completedAt = new Date().toISOString();
+      sessionTasksDone++;
+      showToast(`✅ ${agent.name} finished: “${truncate(task.prompt, 60)}”`, "done");
       agent.currentUserTask = null;
       agent.workTimer = 0;
       agent.doneFlash = 2.4;
@@ -2846,6 +3452,11 @@
     const editPersonalityEl = document.getElementById("edit-personality");
     const editorMessageEl = document.getElementById("editor-message");
     const removeAgentBtn = document.getElementById("remove-agent");
+    const toastsEl = document.getElementById("toasts");
+    const dashBusyEl = document.getElementById("dash-busy");
+    const dashDoneEl = document.getElementById("dash-done");
+    const dashQueueEl = document.getElementById("dash-queue");
+    const themeToggleBtn = document.getElementById("theme-toggle");
     let selectedAgent = null;
     let pointerDownPos = { x: 0, y: 0 };
     // Roster DOM nodes are built once per membership/selection change;
@@ -2859,6 +3470,22 @@
       // textContent (never innerHTML) for anything user-entered.
       if (text !== undefined) node.textContent = text;
       return node;
+    }
+
+    // Phase V3 toasts: stacked, auto-dismissing, textContent only.
+    // Capped so a burst of completions can never cover the scene.
+    const MAX_TOASTS = 4;
+    function showToast(message, kind = "info") {
+      if (!toastsEl) return;
+      while (toastsEl.children.length >= MAX_TOASTS) {
+        toastsEl.firstElementChild?.remove();
+      }
+      const toast = el("div", `toast ${kind}`, message);
+      toastsEl.append(toast);
+      setTimeout(() => {
+        toast.classList.add("leaving");
+        setTimeout(() => toast.remove(), 380);
+      }, 4500);
     }
 
     function renderRoster() {
@@ -2979,10 +3606,36 @@
       updateUI();
     }
 
+    // Hologram/monitor canvases redraw at most twice a second, and
+    // only when the visible numbers or the working task changed (the
+    // monitor bars also animate, so it redraws on the throttle while
+    // the simulation is running).
+    let lastCanvasDraw = 0;
+    let lastHoloKey = "";
+
     function updateUI() {
       document.getElementById("stat-materials").textContent = String(materials);
       document.getElementById("stat-buildings").textContent = `${buildings.length} / ${totalSites}`;
       document.getElementById("stat-agents").textContent = String(agents.length);
+
+      const stats = getDashboardStats();
+      const busyText = `${stats.busy} / ${stats.total}`;
+      if (dashBusyEl.textContent !== busyText) dashBusyEl.textContent = busyText;
+      const doneText = String(stats.done);
+      if (dashDoneEl.textContent !== doneText) dashDoneEl.textContent = doneText;
+      const queueText = String(stats.queue);
+      if (dashQueueEl.textContent !== queueText) dashQueueEl.textContent = queueText;
+
+      const now = performance.now();
+      if (now - lastCanvasDraw >= 500) {
+        lastCanvasDraw = now;
+        const holoKey = `${stats.busy}|${stats.total}|${stats.active}|${stats.queue}|${stats.done}`;
+        if (holoKey !== lastHoloKey) {
+          lastHoloKey = holoKey;
+          drawHologram(stats);
+        }
+        if (!paused) drawLiveMonitors(stats);
+      }
       for (const agent of agents) {
         const stateEl = rosterStateEls.get(agent.id);
         if (stateEl && stateEl.textContent !== agent.state) {
@@ -3138,12 +3791,20 @@
       const agent = selectedAgent;
       releaseClaimedSite(agent);
       // Queued/running work for a removed agent is cancelled, not lost.
+      let cancelledCount = 0;
       for (const task of tasks) {
         if (task.agentId === agent.id && (task.status === "queued" || task.status === "working")) {
           task.status = "cancelled";
           task.result = "Cancelled: the assigned agent was removed.";
           task.completedAt = new Date().toISOString();
+          cancelledCount++;
         }
+      }
+      if (cancelledCount) {
+        showToast(
+          `⚠️ ${cancelledCount} task${cancelledCount === 1 ? "" : "s"} cancelled — ${agent.name} was removed.`,
+          "error"
+        );
       }
       agent.taskQueue.length = 0;
       agent.currentUserTask = null;
@@ -3184,6 +3845,70 @@
       simulationSpeed = Number(event.target.value);
     };
 
+    // Phase V3 day/night toggle. Default is the original daytime look;
+    // night retunes the existing lights/background and boosts emissive
+    // glow. The choice persists under its own key so the Phase 1
+    // storage schema is completely untouched.
+    const THEME_KEY = "agent-valley-v3-theme";
+    let nightMode = false;
+    try {
+      nightMode = localStorage.getItem(THEME_KEY) === "night";
+    } catch {
+      nightMode = false;
+    }
+
+    function applyTheme() {
+      if (nightMode) {
+        scene.background.setHex(0x0b1220);
+        scene.fog.color.setHex(0x0b1220);
+        hemisphere.color.setHex(0x93c5fd);
+        hemisphere.groundColor.setHex(0x1e293b);
+        hemisphere.intensity = 0.38;
+        sun.color.setHex(0xbfdbfe);
+        sun.intensity = 0.55;
+        warmCove.intensity = 3.4;
+        serverGlow.intensity = 5.2;
+        scene.environmentIntensity = 0.35;
+        renderer.toneMappingExposure = 1.0;
+        ledMat.emissiveIntensity = 2.6;
+        bladeMat.emissiveIntensity = 3.2;
+        beaconMat.emissiveIntensity = 2.6;
+        monitorMat.emissiveIntensity = 1.3;
+        v3GlowFactor = 1.7;
+      } else {
+        scene.background.setHex(0xf1f3f5);
+        scene.fog.color.setHex(0xf1f3f5);
+        hemisphere.color.setHex(0xf8fafc);
+        hemisphere.groundColor.setHex(0x9aa3ad);
+        hemisphere.intensity = 0.85;
+        sun.color.setHex(0xfff5e6);
+        sun.intensity = 2.1;
+        warmCove.intensity = 2.2;
+        serverGlow.intensity = 3.2;
+        scene.environmentIntensity = 0.75;
+        renderer.toneMappingExposure = 1.05;
+        ledMat.emissiveIntensity = 1.6;
+        bladeMat.emissiveIntensity = 2.0;
+        beaconMat.emissiveIntensity = 1.5;
+        monitorMat.emissiveIntensity = 0.75;
+        v3GlowFactor = 1;
+      }
+      refreshV3Glow();
+      themeToggleBtn.textContent = nightMode ? "☀️ Day" : "🌙 Night";
+      themeToggleBtn.setAttribute("aria-pressed", String(nightMode));
+    }
+
+    themeToggleBtn.addEventListener("click", () => {
+      nightMode = !nightMode;
+      try {
+        localStorage.setItem(THEME_KEY, nightMode ? "night" : "day");
+      } catch {
+        // Theme still applies for this session without persistence.
+      }
+      applyTheme();
+    });
+    applyTheme();
+
     const clock = new THREE.Clock();
 
     renderer.setAnimationLoop(() => {
@@ -3207,6 +3932,13 @@
 
         const pulse = 1 + Math.sin(elapsed * 2.5) * 0.08;
         beacon.scale.set(pulse, pulse, 1);
+
+        // V3 environment animates with the simulation clock, so pause
+        // freezes particles/hologram/strips and speed scales them.
+        updateV3(step);
+      } else {
+        // Guide line still tracks selection changes while paused.
+        updateGuideLine();
       }
 
       controls.update();
