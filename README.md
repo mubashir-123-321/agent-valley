@@ -1,26 +1,29 @@
 # Agent Valley
 
-An interactive 3D autonomous multi-agent simulation built with **Three.js** in a single self-contained HTML file. Watch a tiny society of specialized agents gather resources, patrol territory, diagnose teammates, and construct a base in real time.
+An interactive 3D multi-agent office built with **Three.js** in a single self-contained HTML file. Watch a small team of specialised agents work in a modern HQ — collecting data cores, deploying AI modules, patrolling, running diagnostics — then click any agent, give it a task of your own, and watch it head to a desk and report back.
 
 ## What It Does
 
-- **Autonomous Agent Roles:**
-  - **Scouts (`Scout-1`, `Scout-2`):** Roam and survey random sectors across the valley.
-  - **Harvesters (`Harvester-1` to `Harvester-3`):** Locate glowing crystal nodes, collect them, and deliver materials back to Headquarters. Crystals regenerate after a short cooldown.
-  - **Builders (`Builder-1`, `Builder-2`):** Claim open construction sites, wait for enough harvested materials (4 per structure), and construct buildings around the base.
-  - **Guards (`Guard-1`, `Guard-2`):** Patrol opposite sides of the headquarters perimeter.
-  - **Medic (`Medic-1`):** Cycles through field agents, moving from teammate to teammate to run diagnostics.
-  - **Coordinator:** Oversees the field agents from Headquarters.
-- **Live HUD & Roster:** Tracks total harvested materials, completed buildings (`0 / 6`), and real-time status updates for every agent.
-- **Spawn Custom Agents:** Add new agents (`Scout`, `Harvester`, `Builder`, `Guard`, or `Medic`) with a custom name and starting task directly from the HUD.
-- **Dynamic Task Assignment & Inspection:** Click any agent in the 3D scene or roster to inspect its live status, reassign its task on the fly (`Survey Sector`, `Gather Crystals`, `Build Structures`, `Patrol Base`, `Run Diagnostics`, or `Hold Position`), or remove it.
-- **Simulation Controls:** Pause/resume the simulation or adjust speed from `0.25x` to `3x`, with full orbit, zoom, and pan camera controls.
+- **Autonomous agent roles:**
+  - **Scouts:** Explore and inspect zones around the office.
+  - **Harvesters:** Collect glowing data cores and sync them back to HQ. Cores recharge after a short cooldown.
+  - **Builders:** Claim deployment pads and, once enough data cores are banked (4 per module), deploy AI modules around the office.
+  - **Guards:** Patrol the HQ floor.
+  - **Medic:** Cycles through teammates, walking over to check in on each one.
+  - **Coordinator:** Oversees the team from the central HQ pad.
+- **Assign real tasks (Phase 1):** Click any agent in the 3D scene or the roster, type a free-text task, and assign it. The agent walks to a workstation, shows a thinking/working bubble, and returns a result in the task board. Multiple tasks queue per agent, and agents return to their background behaviour when their queue empties.
+  - > **Mock brain:** Phase 1 has no AI connected yet, so results are clearly labelled mock output that proves the full task lifecycle (queued → thinking → working → done). Connecting real models via API is the next phase.
+- **Task board & activity log:** Every assigned task with its agent, status (queued / working / done / cancelled), prompt, and result, plus a running feed of office activity.
+- **Agent editor:** Rename agents, change their role, and edit their personality/system prompt and model label (stored only for now — no API keys are used or saved).
+- **Spawn custom agents:** Add new agents (Scout, Harvester, Builder, Guard, or Medic) with a custom name and starting behaviour, up to 30 total.
+- **Persistence:** Your roster (including spawned, removed, and edited agents), tasks, and activity are saved in `localStorage` and restored on reload. Queued tasks resume; a task that was mid-flight is safely re-queued.
+- **Simulation controls:** Pause/resume, adjust speed from `0.25x` to `3x`, collapse the HUD, and orbit/zoom/pan the camera. The layout adapts to smaller screens.
 
 ## Tech Stack
 
 - **Three.js (`0.160.0`)** via ES module `importmap`
 - **OrbitControls** for camera navigation
-- Soft directional shadows (`PCFSoftShadowMap`), hemisphere lighting, and procedural 3D meshes
+- PBR materials with a room-environment reflection map, soft directional shadows (`PCFSoftShadowMap`), and procedural canvas textures/meshes — no external assets
 - Zero build tools or dependencies required
 
 ## Running Locally
@@ -30,3 +33,10 @@ Just open `index.html` directly in any modern browser, or serve the folder with 
 ```bash
 npx serve .
 ```
+
+Note: the Three.js library is loaded from a CDN, so an internet connection is needed the first time you open it.
+
+## Roadmap
+
+- **Phase 2 — Real AI:** a small backend/proxy holding API keys (never in the frontend), an OpenAI-compatible adapter so agents can use different providers or a local model, and streaming responses.
+- **Phase 3 — Orchestration:** the Coordinator breaking a big goal into subtasks, delegating to the team, and combining results; tools (web search first) with user approval.

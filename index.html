@@ -21,7 +21,7 @@
       position: fixed;
       top: 16px;
       left: 16px;
-      width: 315px;
+      width: min(330px, calc(100vw - 24px));
       max-height: calc(100vh - 32px);
       overflow: auto;
       padding: 18px;
@@ -32,6 +32,17 @@
       backdrop-filter: blur(12px);
       z-index: 2;
     }
+
+    #hud-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    #hud-toggle { flex: 0 0 auto; padding: 5px 9px; }
+    #hud.collapsed #hud-body { display: none; }
+    #hud.collapsed { width: auto; }
 
     h1 {
       margin: 0;
@@ -73,24 +84,94 @@
       gap: 8px;
     }
 
-    select, input[type="text"] {
+    select, input[type="text"], textarea {
       width: 100%;
       padding: 6px 8px;
       border: 1px solid #ffffff25;
       border-radius: 6px;
       background: #0d1115;
       color: #edf7f5;
+      font: inherit;
       font-size: 12px;
     }
+
+    textarea { resize: vertical; min-height: 54px; line-height: 1.4; }
+    label.field-label {
+      display: grid;
+      gap: 4px;
+      color: #9eb8b3;
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: 0.3px;
+      text-transform: uppercase;
+    }
+
+    .panel-section {
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      border-radius: 9px;
+      background: #ffffff0b;
+      font-size: 12px;
+    }
+
+    .panel-section .panel-title { margin-bottom: 8px; }
+    .empty-note, .hint-text { color: #9eb8b3; line-height: 1.45; }
+    .message { min-height: 16px; color: #fbbf24; line-height: 1.4; }
+
+    #task-board, #activity-log {
+      display: grid;
+      gap: 8px;
+      max-height: 260px;
+      overflow: auto;
+      padding-right: 2px;
+    }
+
+    .task-card, .activity-item {
+      padding: 8px;
+      border: 1px solid #ffffff14;
+      border-radius: 7px;
+      background: #0d111580;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
+    .task-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px 8px;
+      margin-bottom: 4px;
+      color: #9eb8b3;
+      font-size: 11px;
+    }
+
+    .status-pill {
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #38d9ff22;
+      color: #a5f3fc;
+      font-weight: 700;
+      text-transform: capitalize;
+    }
+
+    .status-pill.done { background: #34d39926; color: #a7f3d0; }
+    .status-pill.cancelled { background: #ff647226; color: #fecdd3; }
+    .task-prompt { font-weight: 650; }
+    .task-result { margin-top: 6px; color: #cbd5e1; white-space: pre-wrap; }
+    .activity-item { color: #cbd5e1; }
 
     .agent {
       display: grid;
       grid-template-columns: 9px 1fr;
       gap: 9px;
+      width: 100%;
       padding: 7px 6px;
+      border: 0;
       border-bottom: 1px solid #ffffff0d;
       border-radius: 6px;
+      background: transparent;
+      color: inherit;
       font-size: 12px;
+      text-align: left;
       cursor: pointer;
     }
 
@@ -146,7 +227,9 @@
     #selected {
       right: 16px;
       bottom: 16px;
-      width: 260px;
+      width: min(340px, calc(100vw - 24px));
+      max-height: calc(100vh - 32px);
+      overflow: auto;
       display: none;
     }
 
@@ -166,7 +249,31 @@
 
     #selected-actions {
       display: grid;
+      gap: 10px;
+    }
+
+    .selected-divider {
+      border-top: 1px solid #ffffff1a;
+      padding-top: 10px;
+      display: grid;
       gap: 8px;
+    }
+
+    #selected-latest {
+      display: none;
+      padding: 8px;
+      border-radius: 7px;
+      background: #ffffff0b;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+
+    @media (max-width: 640px) {
+      #hud { top: 12px; left: 12px; padding: 14px; }
+      #hint { display: none; }
+      #selected { right: 12px; bottom: 12px; max-height: 58vh; }
+      #task-board, #activity-log { max-height: 180px; }
     }
   </style>
 
@@ -182,43 +289,67 @@
 
 <body>
   <section id="hud">
-    <h1>Agent Valley HQ</h1>
-    <div class="subtitle">Click any person in 3D or the roster to assign tasks</div>
-
-    <div id="stats"></div>
-
-    <div id="spawn-panel">
-      <div class="panel-title">Add New Agent</div>
-      <div class="row">
-        <select id="new-role">
-          <option value="Scout">Scout</option>
-          <option value="Harvester">Harvester</option>
-          <option value="Builder">Builder</option>
-          <option value="Guard">Guard</option>
-          <option value="Medic">Medic</option>
-        </select>
-        <input id="new-name" type="text" placeholder="Name (optional)" maxlength="18" />
+    <div id="hud-header">
+      <div>
+        <h1>Agent Valley HQ</h1>
+        <div class="subtitle">Click any person in 3D or the roster to assign tasks</div>
       </div>
-      <select id="new-task">
-        <option value="auto">Task: Role Default</option>
-        <option value="survey">Task: Explore Office</option>
-        <option value="gather">Task: Collect Data Cores</option>
-        <option value="build">Task: Deploy AI Modules</option>
-        <option value="patrol">Task: Patrol HQ</option>
-        <option value="diagnose">Task: Run Diagnostics</option>
-        <option value="hold">Task: Hold Position</option>
-      </select>
-      <button id="add-agent">+ Add Agent</button>
+      <button id="hud-toggle" type="button" aria-expanded="true" aria-controls="hud-body">Hide</button>
     </div>
 
-    <div class="controls">
-      <button id="pause">Pause</button>
-      <label style="font-size:12px">
-        Speed <input id="speed" type="range" min="0.25" max="3" step="0.25" value="1">
-      </label>
-    </div>
+    <div id="hud-body">
+      <div id="stats">
+        <strong>AI Agent HQ</strong><br>
+        Data Cores: <span id="stat-materials">0</span><br>
+        AI Modules: <span id="stat-buildings">0 / 6</span><br>
+        Active Staff: <span id="stat-agents">0</span>
+      </div>
 
-    <div id="roster"></div>
+      <div id="spawn-panel">
+        <div class="panel-title">Add New Agent</div>
+        <div class="row">
+          <select id="new-role" aria-label="New agent role">
+            <option value="Scout">Scout</option>
+            <option value="Harvester">Harvester</option>
+            <option value="Builder">Builder</option>
+            <option value="Guard">Guard</option>
+            <option value="Medic">Medic</option>
+          </select>
+          <input id="new-name" type="text" placeholder="Name (optional)" maxlength="24" aria-label="New agent name" />
+        </div>
+        <select id="new-task" aria-label="New agent background behaviour">
+          <option value="auto">Task: Role Default</option>
+          <option value="survey">Task: Explore Office</option>
+          <option value="gather">Task: Collect Data Cores</option>
+          <option value="build">Task: Deploy AI Modules</option>
+          <option value="patrol">Task: Patrol HQ</option>
+          <option value="diagnose">Task: Run Diagnostics</option>
+          <option value="hold">Task: Hold Position</option>
+        </select>
+        <button id="add-agent" type="button">+ Add Agent</button>
+        <div id="spawn-message" class="message" role="status"></div>
+      </div>
+
+      <div class="controls">
+        <button id="pause" type="button">Pause</button>
+        <label style="font-size:12px">
+          Speed <input id="speed" type="range" min="0.25" max="3" step="0.25" value="1">
+        </label>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-title">Task Board</div>
+        <div id="task-board"></div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-title">Activity Log</div>
+        <div id="activity-log"></div>
+      </div>
+
+      <div class="panel-title" style="margin-bottom:6px">Staff Roster</div>
+      <div id="roster"></div>
+    </div>
   </section>
 
   <div id="hint">Drag to orbit • Scroll to zoom • Right-drag to pan</div>
@@ -226,20 +357,60 @@
   <div id="selected">
     <div id="selected-header">
       <strong id="selected-title"></strong>
-      <button id="close-selected" style="padding:2px 7px">✕</button>
+      <button id="close-selected" type="button" style="padding:2px 7px" aria-label="Close agent panel">✕</button>
     </div>
     <div id="selected-status"></div>
     <div id="selected-actions">
-      <select id="selected-task">
-        <option value="auto">Task: Role Default</option>
-        <option value="survey">Task: Explore Office</option>
-        <option value="gather">Task: Collect Data Cores</option>
-        <option value="build">Task: Deploy AI Modules</option>
-        <option value="patrol">Task: Patrol HQ</option>
-        <option value="diagnose">Task: Run Diagnostics</option>
-        <option value="hold">Task: Hold Position</option>
-      </select>
-      <button id="remove-agent" class="danger">Remove Agent</button>
+      <div class="selected-divider" style="border-top:0;padding-top:0">
+        <label class="field-label" for="task-prompt">Assign a task</label>
+        <textarea id="task-prompt" maxlength="500" placeholder="e.g. Research three ways to grow a small YouTube channel"></textarea>
+        <button id="assign-task" type="button">Assign Task</button>
+        <div class="hint-text">Phase 1 uses a mock brain — the agent will work on it and return a clearly labelled mock result. Real AI via API comes next. Ctrl+Enter also assigns.</div>
+        <div id="selected-queue" class="hint-text"></div>
+        <div id="selected-latest"></div>
+      </div>
+
+      <div class="selected-divider">
+        <div class="panel-title">Agent Editor</div>
+        <label class="field-label" for="edit-name">Name</label>
+        <input id="edit-name" type="text" maxlength="24" />
+        <label class="field-label" for="edit-role">Role</label>
+        <select id="edit-role">
+          <option value="Scout">Scout</option>
+          <option value="Harvester">Harvester</option>
+          <option value="Builder">Builder</option>
+          <option value="Guard">Guard</option>
+          <option value="Medic">Medic</option>
+          <option value="Coordinator">Coordinator</option>
+        </select>
+        <label class="field-label" for="edit-model">Model label (stored only)</label>
+        <input id="edit-model" type="text" maxlength="60" list="model-options" />
+        <datalist id="model-options">
+          <option value="Mock (Phase 1)"></option>
+          <option value="GPT (via API, Phase 2)"></option>
+          <option value="Claude (via API, Phase 2)"></option>
+          <option value="Gemini (via API, Phase 2)"></option>
+          <option value="Ollama local (Phase 2)"></option>
+        </datalist>
+        <label class="field-label" for="edit-personality">Personality / system prompt</label>
+        <textarea id="edit-personality" maxlength="500"></textarea>
+        <button id="save-agent" type="button">Save Agent</button>
+        <div id="editor-message" class="message" role="status"></div>
+      </div>
+
+      <div class="selected-divider">
+        <label class="field-label" for="selected-task">Background behaviour</label>
+        <select id="selected-task">
+          <option value="auto">Task: Role Default</option>
+          <option value="survey">Task: Explore Office</option>
+          <option value="gather">Task: Collect Data Cores</option>
+          <option value="build">Task: Deploy AI Modules</option>
+          <option value="patrol">Task: Patrol HQ</option>
+          <option value="diagnose">Task: Run Diagnostics</option>
+          <option value="hold">Task: Hold Position</option>
+        </select>
+        <button id="remove-agent" type="button" class="danger">Remove Agent</button>
+      </div>
     </div>
   </div>
 
@@ -812,6 +983,127 @@
     let materials = 2;
     let elapsed = 0;
     let nextAgentId = 1;
+    let nextTaskId = 1;
+
+    const MAX_AGENTS = 30;
+    const STORAGE_KEY = "agent-valley-phase1-v1";
+    const DEFAULT_MODEL = "Mock (Phase 1)";
+    const ROLE_PERSONALITIES = {
+      Scout: "Curious researcher. Explore widely, then report the most useful findings first.",
+      Harvester: "Focused collector. Gather the best raw material and bring it back organised.",
+      Builder: "Practical builder. Turn plans into small, working steps.",
+      Guard: "Careful reviewer. Spot risks, weak points, and things that could break.",
+      Medic: "Supportive fixer. Diagnose problems calmly and suggest the next healthy step.",
+      Coordinator: "Calm coordinator. Break goals into clear tasks and keep everyone unblocked."
+    };
+
+    // User-assigned tasks and the activity feed. These are plain data (no
+    // THREE objects) so they can be persisted to localStorage as-is.
+    const tasks = [];
+    const activity = [];
+
+    // Sensible standing points beside the existing workstations/tables.
+    // Agents walk here to "work" on an assigned task.
+    const WORK_POINTS = [
+      new THREE.Vector3(-2.8, 0, -1.1),
+      new THREE.Vector3(3.2, 0, 2.0),
+      new THREE.Vector3(-3.8, 0, 6.6),
+      new THREE.Vector3(8.5, 0, 5.8),
+      new THREE.Vector3(-10.8, 0, -7.1),
+      new THREE.Vector3(1.9, 0, 1.4)
+    ];
+
+    function loadPersistedState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return null;
+        const data = JSON.parse(raw);
+        if (!data || typeof data !== "object") return null;
+        return data;
+      } catch {
+        // Corrupt/blocked storage should never stop the simulation loading.
+        return null;
+      }
+    }
+
+    const persistedState = loadPersistedState();
+    if (Number.isInteger(persistedState?.nextAgentId)) {
+      nextAgentId = Math.max(1, persistedState.nextAgentId);
+    }
+    if (Number.isInteger(persistedState?.nextTaskId)) {
+      nextTaskId = Math.max(1, persistedState.nextTaskId);
+    }
+    if (Array.isArray(persistedState?.tasks)) {
+      for (const task of persistedState.tasks.slice(-100)) {
+        if (!task || typeof task.prompt !== "string") continue;
+        tasks.push({
+          id: Number.isInteger(task.id) ? task.id : nextTaskId++,
+          agentId: Number.isInteger(task.agentId) ? task.agentId : null,
+          agentName: typeof task.agentName === "string" ? task.agentName : "Unknown agent",
+          prompt: task.prompt.slice(0, 500),
+          // A task that was mid-flight on reload is safely re-queued.
+          status: task.status === "done" || task.status === "cancelled"
+            ? task.status
+            : "queued",
+          result: typeof task.result === "string" ? task.result : "",
+          createdAt: typeof task.createdAt === "string" ? task.createdAt : new Date().toISOString(),
+          completedAt: typeof task.completedAt === "string" ? task.completedAt : null
+        });
+      }
+      nextTaskId = Math.max(nextTaskId, ...tasks.map(task => task.id + 1), 1);
+    }
+    if (Array.isArray(persistedState?.activity)) {
+      for (const entry of persistedState.activity.slice(-50)) {
+        if (entry && typeof entry.text === "string") {
+          activity.push({
+            text: entry.text.slice(0, 300),
+            at: typeof entry.at === "string" ? entry.at : new Date().toISOString()
+          });
+        }
+      }
+    }
+
+    let saveTimer = null;
+    function saveState(immediate = false) {
+      // Debounce: editor/task changes can arrive in quick bursts.
+      clearTimeout(saveTimer);
+      const write = () => {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            version: 1,
+            nextAgentId,
+            nextTaskId,
+            agents: agents.map(agent => ({
+              id: agent.id,
+              role: agent.role,
+              name: agent.name,
+              task: agent.task,
+              personality: agent.personality,
+              model: agent.model,
+              phase: agent.phase,
+              position: {
+                x: agent.group.position.x,
+                z: agent.group.position.z
+              }
+            })),
+            tasks: tasks.slice(-100),
+            activity: activity.slice(-50)
+          }));
+        } catch {
+          // Storage may be full or unavailable (e.g. private mode); the
+          // simulation keeps running without persistence.
+        }
+      };
+      if (immediate) write();
+      else saveTimer = setTimeout(write, 150);
+    }
+
+    function addActivity(text) {
+      activity.push({ text, at: new Date().toISOString() });
+      if (activity.length > 50) activity.splice(0, activity.length - 50);
+      renderActivityLog();
+      saveState();
+    }
 
     const totalSites = 6;
     const constructionSites = [
@@ -835,21 +1127,31 @@
       );
     }
 
-    function makeLabel(text) {
+    function makeTextSprite(text, { width = 512, height = 96, fontSize = 32, bg = "rgba(18, 24, 30, .82)" } = {}) {
       const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 96;
+      canvas.width = width;
+      canvas.height = height;
       const ctx = canvas.getContext("2d");
-      ctx.fillStyle = "rgba(18, 24, 30, .82)";
-      ctx.fillRect(32, 10, 448, 68);
+      ctx.fillStyle = bg;
+      ctx.fillRect(12, 10, width - 24, height - 20);
       ctx.fillStyle = "white";
-      ctx.font = "600 32px system-ui";
+      ctx.font = `600 ${fontSize}px system-ui`;
       ctx.textAlign = "center";
-      ctx.fillText(text, 256, 55);
+      ctx.textBaseline = "middle";
+      // Shrink long names/statuses instead of letting them overflow.
+      let size = fontSize;
+      while (ctx.measureText(text).width > width - 48 && size > 16) {
+        size -= 2;
+        ctx.font = `600 ${size}px system-ui`;
+      }
+      ctx.fillText(text, width / 2, height / 2 + 1);
+      return new THREE.CanvasTexture(canvas);
+    }
 
+    function makeLabel(text) {
       const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
-          map: new THREE.CanvasTexture(canvas),
+          map: makeTextSprite(text),
           transparent: true,
           depthTest: false
         })
@@ -859,14 +1161,71 @@
       return sprite;
     }
 
+    function updateAgentLabel(agent) {
+      const oldTexture = agent.label.material.map;
+      agent.label.material.map = makeTextSprite(agent.name);
+      agent.label.material.needsUpdate = true;
+      oldTexture?.dispose();
+    }
+
+    function makeBubble() {
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: makeTextSprite("", { width: 640, height: 96, fontSize: 34, bg: "rgba(14, 116, 144, .9)" }),
+          transparent: true,
+          depthTest: false
+        })
+      );
+      sprite.scale.set(3.1, 0.47, 1);
+      sprite.position.y = 2.68;
+      sprite.visible = false;
+      return sprite;
+    }
+
+    function setBubble(agent, text) {
+      // Called every frame while working; only redraw when text changes.
+      if (agent.bubbleText === text) return;
+      agent.bubbleText = text;
+      if (!text) {
+        agent.bubble.visible = false;
+        return;
+      }
+      const oldTexture = agent.bubble.material.map;
+      agent.bubble.material.map = makeTextSprite(text, {
+        width: 640,
+        height: 96,
+        fontSize: 34,
+        bg: "rgba(14, 116, 144, .9)"
+      });
+      agent.bubble.material.needsUpdate = true;
+      oldTexture?.dispose();
+      agent.bubble.visible = true;
+    }
+
+    // Auto names use the (never reused) agent id, so removing an agent can
+    // never produce a duplicate like two "Scout-2"s.
     function nextRoleName(role) {
-      const count = agents.filter(a => a.role === role).length + 1;
-      return `${role}-${count}`;
+      return `${role}-${nextAgentId}`;
+    }
+
+    function uniqueName(requested, excludeAgent = null) {
+      const base = (requested || "").trim().slice(0, 24) || "Agent";
+      const taken = new Set(
+        agents.filter(a => a !== excludeAgent).map(a => a.name.toLowerCase())
+      );
+      if (!taken.has(base.toLowerCase())) return base;
+      let candidate = `${base} #${nextAgentId}`;
+      let suffix = 2;
+      while (taken.has(candidate.toLowerCase())) {
+        candidate = `${base} #${nextAgentId}-${suffix++}`;
+      }
+      return candidate;
     }
 
     // Stylized Realistic Humanoid Staff Model
-    function createAgent(role, name, position, phase = 0, task = "auto") {
-      const { color, hair, speed } = ROLE_CONFIG[role];
+    function createAgent(role, name, position, phase = 0, task = "auto", options = {}) {
+      const safeRole = ROLE_CONFIG[role] ? role : "Scout";
+      const { color, hair, speed } = ROLE_CONFIG[safeRole];
       const group = new THREE.Group();
       group.position.copy(position);
 
@@ -928,15 +1287,26 @@
       ring.position.y = 0.03;
       group.add(ring);
 
-      group.add(makeLabel(name));
+      const label = makeLabel(name);
+      const bubble = makeBubble();
+      group.add(label, bubble);
       scene.add(group);
 
+      const agentId = Number.isInteger(options.id) ? options.id : nextAgentId;
+      nextAgentId = Math.max(nextAgentId, agentId + 1);
+
       const agent = {
-        id: nextAgentId++,
-        role,
+        id: agentId,
+        role: safeRole,
         name,
         color,
         group,
+        label,
+        bubble,
+        bubbleText: "",
+        bubbleTimer: 0,
+        outfitMat,
+        ringMat: ring.material,
         leftLeg,
         rightLeg,
         leftArm,
@@ -944,6 +1314,18 @@
         walkCycle: 0,
         speed,
         task,
+        personality: typeof options.personality === "string" && options.personality.trim()
+          ? options.personality.slice(0, 500)
+          : ROLE_PERSONALITIES[safeRole],
+        model: typeof options.model === "string" && options.model.trim()
+          ? options.model.slice(0, 60)
+          : DEFAULT_MODEL,
+        // User-assigned task state (Phase 1 mock brain).
+        taskQueue: [],
+        currentUserTask: null,
+        workTimer: 0,
+        workDuration: 0,
+        workPoint: WORK_POINTS[agentId % WORK_POINTS.length],
         state: "Initializing",
         target: null,
         targetSite: null,
@@ -977,20 +1359,76 @@
     let guardCount = 0;
     const totalGuards = initialSpecs.filter(([role]) => role === "Guard").length;
 
-    initialSpecs.forEach(([role, name], index) => {
-      const angle = index / initialSpecs.length * Math.PI * 2;
-      const radius = role === "Coordinator" ? 0 : 2.5 + Math.random() * 2;
-      const phase = role === "Guard"
-        ? (guardCount++ / totalGuards) * Math.PI * 2
-        : Math.random() * Math.PI * 2;
+    function spawnInitialAgents() {
+      guardCount = 0;
+      initialSpecs.forEach(([role, name], index) => {
+        const angle = index / initialSpecs.length * Math.PI * 2;
+        const radius = role === "Coordinator" ? 0 : 2.5 + Math.random() * 2;
+        const phase = role === "Guard"
+          ? (guardCount++ / totalGuards) * Math.PI * 2
+          : Math.random() * Math.PI * 2;
 
-      createAgent(
-        role,
-        name,
-        new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius),
-        phase
-      );
-    });
+        createAgent(
+          role,
+          name,
+          new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius),
+          phase
+        );
+      });
+    }
+
+    // Restore the saved roster (including spawned/removed/edited agents)
+    // when available; otherwise fall back to the default office staff.
+    const savedAgents = Array.isArray(persistedState?.agents)
+      ? persistedState.agents.filter(saved => saved && ROLE_CONFIG[saved.role]).slice(0, MAX_AGENTS)
+      : [];
+    if (savedAgents.length) {
+      const validBackgroundTasks = ["auto", "survey", "gather", "build", "patrol", "diagnose", "hold"];
+      const seenIds = new Set();
+      for (const saved of savedAgents) {
+        const x = Number.isFinite(saved.position?.x) ? saved.position.x : 0;
+        const z = Number.isFinite(saved.position?.z) ? saved.position.z : 0;
+        const savedTask = validBackgroundTasks.includes(saved.task) ? saved.task : "auto";
+        createAgent(
+          saved.role,
+          uniqueName(typeof saved.name === "string" ? saved.name : nextRoleName(saved.role)),
+          new THREE.Vector3(
+            THREE.MathUtils.clamp(x, -13, 13),
+            0,
+            THREE.MathUtils.clamp(z, -11, 11)
+          ),
+          Number.isFinite(saved.phase) ? saved.phase : Math.random() * Math.PI * 2,
+          savedTask,
+          {
+            id: Number.isInteger(saved.id) && !seenIds.has(saved.id)
+              ? (seenIds.add(saved.id), saved.id)
+              : undefined,
+            personality: saved.personality,
+            model: saved.model
+          }
+        );
+      }
+      // The Coordinator anchors the office; restore one if saved data lost it.
+      if (!agents.some(agent => agent.role === "Coordinator")) {
+        createAgent("Coordinator", uniqueName("Coordinator"), new THREE.Vector3(0, 0, 0), 0);
+      }
+    } else {
+      spawnInitialAgents();
+    }
+
+    // Re-attach restored queued tasks to their agents (done/cancelled tasks
+    // stay on the board as history only).
+    for (const task of tasks) {
+      if (task.status !== "queued") continue;
+      const owner = agents.find(agent => agent.id === task.agentId);
+      if (owner) {
+        task.agentName = owner.name;
+        owner.taskQueue.push(task);
+      } else {
+        task.status = "cancelled";
+        task.result = "Cancelled: the assigned agent no longer exists.";
+      }
+    }
 
     // Data Cores
     const coreSpots = [
@@ -1089,7 +1527,129 @@
       agent.targetSite = null;
     }
 
+    // --- Phase 1 mock brain -------------------------------------------------
+    // Assigned tasks run through the same lifecycle a real API call will use
+    // in Phase 2 (queued -> thinking -> working -> done + result), but the
+    // "work" is a simulated delay and the result is clearly labelled mock.
+    function truncate(text, max = 64) {
+      return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+    }
+
+    function assignUserTask(agent, prompt) {
+      const cleanPrompt = prompt.trim().slice(0, 500);
+      if (!cleanPrompt) return null;
+      const task = {
+        id: nextTaskId++,
+        agentId: agent.id,
+        agentName: agent.name,
+        prompt: cleanPrompt,
+        status: "queued",
+        result: "",
+        createdAt: new Date().toISOString(),
+        completedAt: null
+      };
+      tasks.push(task);
+      // Trim old finished history only; never drop queued/working work.
+      while (tasks.length > 100) {
+        const idx = tasks.findIndex(t => t.status === "done" || t.status === "cancelled");
+        if (idx === -1) break;
+        tasks.splice(idx, 1);
+      }
+      agent.taskQueue.push(task);
+      addActivity(`${agent.name} received a task: “${truncate(cleanPrompt)}”`);
+      renderTaskBoard();
+      saveState();
+      return task;
+    }
+
+    function startNextUserTask(agent) {
+      const task = agent.taskQueue.shift();
+      if (!task) return false;
+      task.status = "working";
+      task.agentName = agent.name;
+      agent.currentUserTask = task;
+      // Longer prompts take a little longer; capped so demos stay snappy.
+      agent.workDuration = Math.min(9, 4 + task.prompt.length / 60);
+      agent.workTimer = agent.workDuration;
+      agent.bubbleTimer = 0;
+      releaseClaimedSite(agent);
+      agent.target = null;
+      agent.resource = null;
+      setBubble(agent, "💭 Thinking…");
+      addActivity(`${agent.name} started: “${truncate(task.prompt)}”`);
+      renderTaskBoard();
+      saveState();
+      return true;
+    }
+
+    function mockResultFor(agent, task) {
+      return [
+        `[Mock result — no AI connected yet]`,
+        `${agent.name} (${agent.role} · ${agent.model}) received: “${task.prompt}”`,
+        `Personality on file: ${truncate(agent.personality, 140)}`,
+        `Plan it would follow: 1) break the task into steps, 2) gather what's needed, 3) produce a draft, 4) report back here.`,
+        `Connect a real model via API in Phase 2 and this becomes the agent's actual output.`
+      ].join("\n");
+    }
+
+    function completeUserTask(agent) {
+      const task = agent.currentUserTask;
+      if (!task) return;
+      task.status = "done";
+      task.agentName = agent.name;
+      task.result = mockResultFor(agent, task);
+      task.completedAt = new Date().toISOString();
+      agent.currentUserTask = null;
+      agent.workTimer = 0;
+      agent.state = "Task complete — returning to duties";
+      setBubble(agent, "✅ Done");
+      agent.bubbleTimer = 3;
+      addActivity(`${agent.name} finished: “${truncate(task.prompt)}”`);
+      renderTaskBoard();
+      saveState();
+    }
+
+    // Returns true when a user-assigned task owns this frame, so the
+    // background simulation behaviour pauses until the queue is empty.
+    function updateUserTask(agent, dt) {
+      if (!agent.currentUserTask && agent.taskQueue.length) {
+        startNextUserTask(agent);
+      }
+      const task = agent.currentUserTask;
+      if (!task) return false;
+
+      releaseClaimedSite(agent);
+      const atDesk = agent.role === "Coordinator"
+        || distanceXZ(agent.group.position, agent.workPoint) < 0.4;
+
+      if (!atDesk) {
+        moveToward(agent, agent.workPoint, dt);
+        agent.state = `Heading to a desk: “${truncate(task.prompt, 42)}”`;
+        setBubble(agent, "💭 Thinking…");
+        return true;
+      }
+
+      animateWalk(agent, false, dt);
+      agent.workTimer -= dt;
+      const thinking = agent.workTimer > agent.workDuration * 0.62;
+      agent.state = thinking
+        ? `Thinking: “${truncate(task.prompt, 42)}”`
+        : `Working: “${truncate(task.prompt, 42)}”`;
+      setBubble(agent, thinking ? "💭 Thinking…" : "⚙️ Working…");
+
+      if (agent.workTimer <= 0) completeUserTask(agent);
+      return true;
+    }
+
     function updateAgent(agent, dt) {
+      // Assigned tasks take priority; afterwards the agent automatically
+      // returns to its previous / role-default background behaviour.
+      if (updateUserTask(agent, dt)) return;
+      if (agent.bubbleTimer > 0) {
+        agent.bubbleTimer -= dt;
+        if (agent.bubbleTimer <= 0) setBubble(agent, "");
+      }
+
       const position = agent.group.position;
       const activeTask = agent.task === "auto"
         ? ROLE_CONFIG[agent.role].defaultTask
@@ -1214,13 +1774,127 @@
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
+    const hud = document.getElementById("hud");
+    const hudToggle = document.getElementById("hud-toggle");
+    const rosterEl = document.getElementById("roster");
+    const taskBoardEl = document.getElementById("task-board");
+    const activityLogEl = document.getElementById("activity-log");
+    const spawnMessageEl = document.getElementById("spawn-message");
     const selectedPanel = document.getElementById("selected");
     const selectedTitle = document.getElementById("selected-title");
     const selectedStatus = document.getElementById("selected-status");
     const selectedTask = document.getElementById("selected-task");
+    const selectedQueueEl = document.getElementById("selected-queue");
+    const selectedLatestEl = document.getElementById("selected-latest");
+    const taskPromptEl = document.getElementById("task-prompt");
+    const editNameEl = document.getElementById("edit-name");
+    const editRoleEl = document.getElementById("edit-role");
+    const editModelEl = document.getElementById("edit-model");
+    const editPersonalityEl = document.getElementById("edit-personality");
+    const editorMessageEl = document.getElementById("editor-message");
     const removeAgentBtn = document.getElementById("remove-agent");
     let selectedAgent = null;
     let pointerDownPos = { x: 0, y: 0 };
+    // Roster DOM nodes are built once per membership/selection change;
+    // the interval below only updates their text, so scrolling/clicking
+    // the roster is never interrupted by a rebuild.
+    const rosterStateEls = new Map();
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      // textContent (never innerHTML) for anything user-entered.
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function renderRoster() {
+      rosterEl.replaceChildren();
+      rosterStateEls.clear();
+      for (const agent of agents) {
+        const row = el("button", `agent${agent === selectedAgent ? " active" : ""}`);
+        row.type = "button";
+        row.dataset.id = String(agent.id);
+        const dot = el("span", "dot");
+        dot.style.background = `#${agent.color.toString(16).padStart(6, "0")}`;
+        const textWrap = el("div");
+        const stateEl = el("div", "agent-state", agent.state);
+        textWrap.append(
+          el("div", "agent-name", `${agent.name} · ${agent.role}`),
+          stateEl
+        );
+        row.append(dot, textWrap);
+        rosterEl.append(row);
+        rosterStateEls.set(agent.id, stateEl);
+      }
+    }
+
+    function formatTime(iso) {
+      const date = new Date(iso);
+      return Number.isNaN(date.getTime())
+        ? ""
+        : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function renderTaskBoard() {
+      taskBoardEl.replaceChildren();
+      if (!tasks.length) {
+        taskBoardEl.append(el("div", "empty-note", "No tasks yet. Click an agent and assign one."));
+      } else {
+        // Newest first; the board is the source of truth for results.
+        for (const task of [...tasks].reverse()) {
+          const card = el("div", "task-card");
+          const meta = el("div", "task-meta");
+          meta.append(
+            el("span", `status-pill ${task.status}`, task.status),
+            el("span", "", task.agentName),
+            el("span", "", formatTime(task.createdAt))
+          );
+          card.append(meta, el("div", "task-prompt", task.prompt));
+          if (task.result) card.append(el("div", "task-result", task.result));
+          taskBoardEl.append(card);
+        }
+      }
+      updateSelectedTaskInfo();
+    }
+
+    function renderActivityLog() {
+      // Called by addActivity(), which can fire before the UI refs exist
+      // during startup; the initial render below covers that case.
+      if (!activityLogEl) return;
+      activityLogEl.replaceChildren();
+      if (!activity.length) {
+        activityLogEl.append(el("div", "empty-note", "Nothing yet — assign a task to see activity here."));
+        return;
+      }
+      for (const entry of [...activity].reverse()) {
+        activityLogEl.append(
+          el("div", "activity-item", `${formatTime(entry.at)}  ${entry.text}`)
+        );
+      }
+    }
+
+    function updateSelectedTaskInfo() {
+      if (!selectedAgent) return;
+      const queued = selectedAgent.taskQueue.length;
+      const working = selectedAgent.currentUserTask ? 1 : 0;
+      const queueText = working || queued
+        ? `Queue: ${working} working, ${queued} waiting. Background behaviour resumes when the queue empties.`
+        : "Queue is empty — this agent is on background behaviour.";
+      if (selectedQueueEl.textContent !== queueText) {
+        selectedQueueEl.textContent = queueText;
+      }
+      const latest = [...tasks].reverse().find(
+        task => task.agentId === selectedAgent.id && task.result
+      );
+      const latestText = latest
+        ? `Latest result (${latest.status}):\n${latest.result}`
+        : "";
+      if (selectedLatestEl.textContent !== latestText) {
+        selectedLatestEl.textContent = latestText;
+      }
+      selectedLatestEl.style.display = latest ? "block" : "none";
+    }
 
     function selectAgent(agent) {
       selectedAgent = agent;
@@ -1230,46 +1904,65 @@
         selectedTask.value = agent.task;
         selectedTask.disabled = agent.role === "Coordinator";
         removeAgentBtn.style.display = agent.role === "Coordinator" ? "none" : "block";
+        // Populate the editor only on selection so the periodic UI update
+        // never overwrites what the user is typing.
+        editNameEl.value = agent.name;
+        editRoleEl.value = agent.role;
+        editRoleEl.disabled = agent.role === "Coordinator";
+        for (const option of editRoleEl.options) {
+          option.disabled = option.value === "Coordinator" && agent.role !== "Coordinator";
+        }
+        editModelEl.value = agent.model;
+        editPersonalityEl.value = agent.personality;
+        editorMessageEl.textContent = "";
+        taskPromptEl.value = "";
       } else {
         selectedPanel.style.display = "none";
       }
+      renderRoster();
+      updateSelectedTaskInfo();
       updateUI();
     }
 
     function updateUI() {
-      document.getElementById("stats").innerHTML =
-        `<strong>AI Agent HQ</strong><br>` +
-        `Data Cores: ${materials}<br>` +
-        `AI Modules: ${buildings.length} / ${totalSites}<br>` +
-        `Active Staff: ${agents.length}`;
-
-      document.getElementById("roster").innerHTML = agents.map(agent => `
-        <div class="agent${agent === selectedAgent ? " active" : ""}" data-id="${agent.id}">
-          <span class="dot" style="background:#${agent.color.toString(16).padStart(6, "0")}"></span>
-          <div>
-            <div class="agent-name">${agent.name} · ${agent.role}</div>
-            <div class="agent-state">${agent.state}</div>
-          </div>
-        </div>
-      `).join("");
-
+      document.getElementById("stat-materials").textContent = String(materials);
+      document.getElementById("stat-buildings").textContent = `${buildings.length} / ${totalSites}`;
+      document.getElementById("stat-agents").textContent = String(agents.length);
+      for (const agent of agents) {
+        const stateEl = rosterStateEls.get(agent.id);
+        if (stateEl && stateEl.textContent !== agent.state) {
+          stateEl.textContent = agent.state;
+        }
+      }
       if (selectedAgent) {
         selectedStatus.textContent = selectedAgent.state;
+        updateSelectedTaskInfo();
       }
     }
 
-    document.getElementById("roster").addEventListener("click", event => {
+    rosterEl.addEventListener("click", event => {
       const row = event.target.closest(".agent");
       if (!row) return;
       const id = Number(row.dataset.id);
       selectAgent(agents.find(a => a.id === id) || null);
     });
 
+    hudToggle.addEventListener("click", () => {
+      const collapsed = hud.classList.toggle("collapsed");
+      hudToggle.textContent = collapsed ? "Show" : "Hide";
+      hudToggle.setAttribute("aria-expanded", String(!collapsed));
+    });
+
     document.getElementById("add-agent").addEventListener("click", () => {
+      if (agents.length >= MAX_AGENTS) {
+        spawnMessageEl.textContent = `Office is full — ${MAX_AGENTS} agents max. Remove one before adding another.`;
+        return;
+      }
+      spawnMessageEl.textContent = "";
       const role = document.getElementById("new-role").value;
       const nameInput = document.getElementById("new-name");
       const task = document.getElementById("new-task").value;
-      const name = nameInput.value.trim() || nextRoleName(role);
+      const name = uniqueName(nameInput.value.trim() || nextRoleName(role));
       const angle = Math.random() * Math.PI * 2;
       const radius = 2.4 + Math.random() * 1.5;
 
@@ -1281,7 +1974,72 @@
         task
       );
       nameInput.value = "";
+      addActivity(`${agent.name} (${agent.role}) joined the office.`);
+      saveState();
       selectAgent(agent);
+    });
+
+    function submitAssignedTask() {
+      if (!selectedAgent) return;
+      const prompt = taskPromptEl.value.trim();
+      if (!prompt) {
+        editorMessageEl.textContent = "Type a task first, then assign it.";
+        taskPromptEl.focus();
+        return;
+      }
+      assignUserTask(selectedAgent, prompt);
+      taskPromptEl.value = "";
+      updateUI();
+    }
+
+    document.getElementById("assign-task").addEventListener("click", submitAssignedTask);
+    taskPromptEl.addEventListener("keydown", event => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        submitAssignedTask();
+      }
+    });
+
+    document.getElementById("save-agent").addEventListener("click", () => {
+      if (!selectedAgent) return;
+      const agent = selectedAgent;
+
+      const newName = uniqueName(editNameEl.value.trim() || agent.name, agent);
+      if (newName !== agent.name) {
+        agent.name = newName;
+        updateAgentLabel(agent);
+        for (const task of tasks) {
+          if (task.agentId === agent.id) task.agentName = agent.name;
+        }
+      }
+      editNameEl.value = agent.name;
+
+      // Role changes recolour/re-speed the agent; the Coordinator role is
+      // fixed so the office always keeps exactly one.
+      const newRole = editRoleEl.value;
+      if (agent.role !== "Coordinator" && newRole !== "Coordinator" && ROLE_CONFIG[newRole] && newRole !== agent.role) {
+        agent.role = newRole;
+        agent.color = ROLE_CONFIG[newRole].color;
+        agent.speed = ROLE_CONFIG[newRole].speed;
+        agent.outfitMat.color.setHex(agent.color);
+        agent.ringMat.color.setHex(agent.color);
+        releaseClaimedSite(agent);
+        agent.target = null;
+        agent.resource = null;
+      }
+
+      agent.model = editModelEl.value.trim().slice(0, 60) || DEFAULT_MODEL;
+      editModelEl.value = agent.model;
+      agent.personality = editPersonalityEl.value.trim().slice(0, 500) || ROLE_PERSONALITIES[agent.role];
+      editPersonalityEl.value = agent.personality;
+
+      selectedTitle.textContent = `${agent.name} — ${agent.role}`;
+      editorMessageEl.textContent = "Saved. It will still be here after a refresh.";
+      addActivity(`${agent.name}'s profile was updated.`);
+      renderRoster();
+      renderTaskBoard();
+      saveState();
+      updateUI();
     });
 
     selectedTask.addEventListener("change", event => {
@@ -1289,15 +2047,44 @@
       selectedAgent.task = event.target.value;
       selectedAgent.target = null;
       selectedAgent.resource = null;
+      saveState();
       updateUI();
     });
 
+    function disposeAgent(agent) {
+      agent.group.traverse(object => {
+        object.geometry?.dispose();
+        const materialsToDispose = Array.isArray(object.material)
+          ? object.material
+          : object.material ? [object.material] : [];
+        for (const material of materialsToDispose) {
+          material.map?.dispose();
+          material.dispose();
+        }
+      });
+    }
+
     removeAgentBtn.addEventListener("click", () => {
       if (!selectedAgent || selectedAgent.role === "Coordinator") return;
-      releaseClaimedSite(selectedAgent);
-      scene.remove(selectedAgent.group);
-      const idx = agents.indexOf(selectedAgent);
+      const agent = selectedAgent;
+      releaseClaimedSite(agent);
+      // Queued/running work for a removed agent is cancelled, not lost.
+      for (const task of tasks) {
+        if (task.agentId === agent.id && (task.status === "queued" || task.status === "working")) {
+          task.status = "cancelled";
+          task.result = "Cancelled: the assigned agent was removed.";
+          task.completedAt = new Date().toISOString();
+        }
+      }
+      agent.taskQueue.length = 0;
+      agent.currentUserTask = null;
+      scene.remove(agent.group);
+      disposeAgent(agent);
+      const idx = agents.indexOf(agent);
       if (idx !== -1) agents.splice(idx, 1);
+      addActivity(`${agent.name} was removed from the office.`);
+      renderTaskBoard();
+      saveState();
       selectAgent(null);
     });
 
@@ -1354,8 +2141,12 @@
       renderer.render(scene, camera);
     });
 
-    setInterval(updateUI, 200);
+    renderRoster();
+    renderTaskBoard();
+    renderActivityLog();
+    setInterval(updateUI, 250);
     updateUI();
+    addEventListener("beforeunload", () => saveState(true));
 
     addEventListener("resize", () => {
       camera.aspect = innerWidth / innerHeight;
