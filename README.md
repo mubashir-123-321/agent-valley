@@ -20,8 +20,10 @@ An interactive 3D multi-agent office built with **Three.js** in a single self-co
 - **Task board & activity log:** Every assigned task with its agent, status (queued / working / done / cancelled), prompt, and result, plus a running feed of office activity.
 - **Agent editor:** Rename agents, change their role, and edit their personality/system prompt and model label (stored only for now — no API keys are used or saved).
 - **Spawn custom agents:** Add new agents (Scout, Harvester, Builder, Guard, or Medic) with a custom name and starting behaviour, up to 30 total.
-- **Persistence:** Your roster (including spawned, removed, and edited agents), tasks, and activity are saved in `localStorage` and restored on reload. Queued tasks resume; a task that was mid-flight is safely re-queued.
+- **Persistence:** Your roster (including spawned, removed, and edited agents), tasks, activity, banked data cores, carried cores, and deployed AI modules are saved in `localStorage` and restored on reload. Queued tasks resume (all of them, however many); a task that was mid-flight is safely re-queued. If another tab changes the save, this tab pauses saving and offers a reload instead of overwriting it.
 - **Simulation controls:** Pause/resume, adjust speed from `0.25x` to `3x`, collapse the HUD, and orbit/zoom/pan the camera. The layout adapts to smaller screens.
+
+- **Bug-fix pass:** Minimap no longer covers the HUD (and hides on narrow screens); the Coordinator/hold agents can't be shoved off their spot; clicking/hovering respects walls and furniture; deployed modules are solid obstacles; night mode is properly dark on Three r160; camera flights avoid ending behind partitions and zoom goes closer; role changes upload carried cores instead of stranding them; removing an agent cancels its camera flight/follow/hover.
 
 ## Tech Stack
 

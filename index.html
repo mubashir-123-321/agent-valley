@@ -102,7 +102,7 @@
     /* Phase V3 toast notifications (task done / error / deployed). */
     #toasts {
       position: fixed;
-      top: 64px;
+      top: 72px;
       right: 16px;
       z-index: 3;
       display: grid;
@@ -296,7 +296,8 @@
       right: 16px;
       bottom: 16px;
       width: min(340px, calc(100vw - 24px));
-      max-height: calc(100vh - 32px);
+      /* Leave room for the hint bar above so they never overlap. */
+      max-height: calc(100vh - 96px);
       overflow: auto;
       display: none;
     }
@@ -345,7 +346,8 @@
 
     #minimap-wrap {
       position: fixed;
-      left: 16px;
+      /* Beside the HUD (330px + margins), not on top of it. */
+      left: 362px;
       bottom: 16px;
       z-index: 2;
       padding: 8px;
@@ -410,19 +412,37 @@
       font-size: 12px;
     }
 
+    @media (max-width: 1100px) {
+      /* No room beside the HUD: minimap returns to the corner and
+         the HUD stops above it instead of sliding underneath. */
+      #hud { max-height: calc(100vh - 248px); }
+      #hud.collapsed { max-height: calc(100vh - 32px); }
+      #minimap-wrap { left: 16px; bottom: 16px; }
+    }
+
+    @media (max-width: 720px) {
+      /* HUD + selected panel + minimap cannot share this width. */
+      #minimap-wrap { display: none; }
+      #hud { max-height: calc(100vh - 24px); }
+    }
+
     @media (max-width: 640px) {
       #hud { top: 12px; left: 12px; padding: 14px; }
       #hint { display: none; }
       #selected { right: 12px; bottom: 12px; max-height: 58vh; }
       #task-board, #activity-log { max-height: 180px; }
-      #toasts { top: 12px; right: 12px; width: min(240px, 52vw); }
-      #minimap-wrap { left: 12px; bottom: 12px; padding: 6px; }
-      #minimap { width: 118px; height: 102px; }
-    }
-
-    @media (max-width: 420px) {
-      /* Very small screens: the minimap would crowd out the scene. */
-      #minimap-wrap { display: none; }
+      /* Toasts sit at the bottom on mobile so they never cover the
+         HUD; when the agent panel is open they float above it. */
+      #toasts {
+        top: auto;
+        bottom: 12px;
+        right: 12px;
+        width: min(280px, calc(100vw - 24px));
+        z-index: 6;
+      }
+      body:has(#selected[style*="display: block"]) #toasts {
+        bottom: calc(58vh + 24px);
+      }
     }
   </style>
 
@@ -461,7 +481,7 @@
         </div>
         <div class="dash-cell">
           <span class="dash-value" id="dash-done">0</span>
-          <span class="dash-label">Tasks done</span>
+          <span class="dash-label">Done · session</span>
         </div>
         <div class="dash-cell">
           <span class="dash-value" id="dash-queue">0</span>
@@ -584,6 +604,7 @@
         <label class="field-label" for="task-prompt">Assign a task</label>
         <textarea id="task-prompt" maxlength="500" placeholder="e.g. Research three ways to grow a small YouTube channel"></textarea>
         <button id="assign-task" type="button">Assign Task</button>
+        <div id="task-message" class="message" role="status"></div>
         <div class="hint-text">Phase 1 uses a mock brain — the agent will work on it and return a clearly labelled mock result. Real AI via API comes next. Ctrl+Enter also assigns.</div>
         <div id="selected-queue" class="hint-text"></div>
         <div id="selected-latest"></div>
@@ -658,12 +679,11 @@
     // Realistic PBR studio environment reflections
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.75;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0, 0.5, 0);
     controls.maxPolarAngle = Math.PI / 2.08;
-    controls.minDistance = 8;
+    controls.minDistance = 3.2; // close inspection without entering the robot
     controls.maxDistance = 62;
     controls.zoomSpeed = 2.2;
     controls.enableDamping = true;
@@ -1243,17 +1263,20 @@
     let sessionTasksDone = 0;
 
     function getDashboardStats() {
+      // Busy matches the roster filter: working OR queued for a task.
       let busy = 0;
+      let working = 0;
       let queue = 0;
       for (const agent of agents) {
-        if (agent.currentUserTask) busy++;
+        if (agent.currentUserTask) working++;
+        if (agent.currentUserTask || agent.taskQueue.length) busy++;
         queue += agent.taskQueue.length;
       }
       return {
         busy,
         total: agents.length,
         queue,
-        active: busy + queue,
+        active: working + queue,
         done: sessionTasksDone
       };
     }
@@ -1355,12 +1378,28 @@
       const blocked = new Uint8Array(COLS * ROWS);
       const cellX = col => BOUNDS.minX + (col + 0.5) * CELL;
       const cellZ = row => BOUNDS.minZ + (row + 0.5) * CELL;
-      for (let row = 0; row < ROWS; row++) {
-        for (let col = 0; col < COLS; col++) {
-          if (insideObstacle(cellX(col), cellZ(row), AGENT_RADIUS)) {
-            blocked[row * COLS + col] = 1;
+      function rebuildBlocked() {
+        blocked.fill(0);
+        for (let row = 0; row < ROWS; row++) {
+          for (let col = 0; col < COLS; col++) {
+            if (insideObstacle(cellX(col), cellZ(row), AGENT_RADIUS)) {
+              blocked[row * COLS + col] = 1;
+            }
           }
         }
+      }
+      rebuildBlocked();
+
+      // Deployed AI modules become real obstacles: append and rebuild
+      // the blocked grid so pathfinding, line-of-sight, walkability,
+      // and the collision safety net all respect them.
+      function addObstacle(obstacle) {
+        if (obstacle.rot) {
+          obstacle.cos = Math.cos(obstacle.rot);
+          obstacle.sin = Math.sin(obstacle.rot);
+        }
+        OBSTACLES.push(obstacle);
+        rebuildBlocked();
       }
 
       function nearestCell(x, z) {
@@ -1532,7 +1571,7 @@
         return smoothed;
       }
 
-      return { findPath, isWalkable, nearestWalkablePoint, insideObstacle, BOUNDS, OBSTACLES };
+      return { findPath, isWalkable, nearestWalkablePoint, insideObstacle, addObstacle, BOUNDS, OBSTACLES };
     })();
     // === NAV END ===
 
@@ -1631,10 +1670,25 @@
       nextTaskId = Math.max(1, persistedState.nextTaskId);
     }
     if (Array.isArray(persistedState?.tasks)) {
-      for (const task of persistedState.tasks.slice(-100)) {
-        if (!task || typeof task.prompt !== "string") continue;
+      // Keep every unfinished task (however many were queued) plus
+      // the most recent 100 finished ones as history.
+      const savedTasks = persistedState.tasks.filter(
+        task => task && typeof task.prompt === "string"
+      );
+      const finishedIds = new Set(
+        savedTasks
+          .filter(task => task.status === "done" || task.status === "cancelled")
+          .slice(-100)
+      );
+      const seenTaskIds = new Set();
+      for (const task of savedTasks) {
+        const finished = task.status === "done" || task.status === "cancelled";
+        if (finished && !finishedIds.has(task)) continue;
+        let taskId = Number.isInteger(task.id) ? task.id : nextTaskId++;
+        while (seenTaskIds.has(taskId)) taskId = nextTaskId++;
+        seenTaskIds.add(taskId);
         tasks.push({
-          id: Number.isInteger(task.id) ? task.id : nextTaskId++,
+          id: taskId,
           agentId: Number.isInteger(task.agentId) ? task.agentId : null,
           agentName: typeof task.agentName === "string" ? task.agentName : "Unknown agent",
           prompt: task.prompt.slice(0, 500),
@@ -1661,15 +1715,33 @@
     }
 
     let saveTimer = null;
+    // Set when another tab changes the save (see storage listener in
+    // the UI section): this tab stops writing so its stale state can
+    // never overwrite the other tab, until the user reloads to sync.
+    let persistenceSuspended = false;
+    let lastSavedString = null;
     function saveState(immediate = false) {
+      if (persistenceSuspended) return;
       // Debounce: editor/task changes can arrive in quick bursts.
       clearTimeout(saveTimer);
       const write = () => {
+        if (persistenceSuspended) return;
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          // Persist ALL unfinished tasks plus the last 100 finished;
+          // capping the whole list used to silently drop queued work.
+          const finishedKeep = new Set(
+            tasks.filter(t => t.status === "done" || t.status === "cancelled").slice(-100)
+          );
+          const payload = JSON.stringify({
             version: 1,
             nextAgentId,
             nextTaskId,
+            // Additive economy fields; old saves without them load
+            // with the defaults (2 cores, no modules built).
+            materials,
+            builtSites: constructionSites
+              .map((site, index) => site.built ? index : -1)
+              .filter(index => index >= 0),
             agents: agents.map(agent => ({
               id: agent.id,
               role: agent.role,
@@ -1678,14 +1750,20 @@
               personality: agent.personality,
               model: agent.model,
               phase: agent.phase,
+              carrying: agent.carrying,
               position: {
                 x: agent.group.position.x,
                 z: agent.group.position.z
               }
             })),
-            tasks: tasks.slice(-100),
+            tasks: tasks.filter(task =>
+              (task.status !== "done" && task.status !== "cancelled")
+              || finishedKeep.has(task)
+            ),
             activity: activity.slice(-50)
-          }));
+          });
+          lastSavedString = payload;
+          localStorage.setItem(STORAGE_KEY, payload);
         } catch {
           // Storage may be full or unavailable (e.g. private mode); the
           // simulation keeps running without persistence.
@@ -1711,6 +1789,20 @@
       new THREE.Vector3(0.2, 0, -5.2),
       new THREE.Vector3(0.5, 0, 7.5)
     ].map(pos => ({ pos, claimedBy: null, built: false }));
+
+    // Restore the economy saved by saveState(); missing/invalid
+    // fields (old saves) keep the fresh-game defaults. Built module
+    // meshes + nav obstacles are added once addBuilding() exists.
+    if (Number.isFinite(persistedState?.materials)) {
+      materials = Math.max(0, Math.floor(persistedState.materials));
+    }
+    if (Array.isArray(persistedState?.builtSites)) {
+      for (const index of persistedState.builtSites) {
+        if (Number.isInteger(index) && constructionSites[index]) {
+          constructionSites[index].built = true;
+        }
+      }
+    }
 
     function distanceXZ(a, b) {
       return Math.hypot(a.x - b.x, a.z - b.z);
@@ -2078,7 +2170,9 @@
       // Never spawn inside furniture (saved positions included); the
       // Coordinator anchors the HQ pad itself, so it is exempt.
       if (safeRole === "Coordinator") {
-        group.position.copy(position);
+        // The Coordinator always anchors the HQ pad centre, even if
+        // an old save recorded it after being shoved away.
+        group.position.set(0, 0, 0);
       } else {
         const snapped = NAV.nearestWalkablePoint(position.x, position.z);
         group.position.set(snapped.x, 0, snapped.z);
@@ -2216,7 +2310,10 @@
       group.add(label, bubble, progressSprite);
       scene.add(group);
 
-      const agentId = Number.isInteger(options.id) ? options.id : nextAgentId;
+      let agentId = Number.isInteger(options.id) ? options.id : nextAgentId;
+      // Duplicate/corrupt saved IDs must never collide with a live
+      // agent (roster selection and task ownership key off the id).
+      while (agents.some(other => other.id === agentId)) agentId = nextAgentId++;
       nextAgentId = Math.max(nextAgentId, agentId + 1);
 
       const agent = {
@@ -2294,7 +2391,22 @@
         target: null,
         targetSite: null,
         resource: null,
-        carrying: 0,
+        carrying: (() => {
+          const restored = Number.isInteger(options.carrying)
+            ? Math.min(2, Math.max(0, options.carrying))
+            : 0;
+          const willGather = task === "gather"
+            || (task === "auto" && safeRole === "Harvester");
+          if (restored > 0 && !willGather) {
+            // Old save / changed behaviour: upload, don't strand.
+            materials += restored;
+            return 0;
+          }
+          return restored;
+        })(),
+        // Home anchor for Coordinator/hold agents: separation never
+        // pushes them off it, and they steer back if displaced.
+        anchor: { x: group.position.x, z: group.position.z },
         cooldown: 0,
         patientIndex: 0,
         diagnoseTimer: 0,
@@ -2537,9 +2649,17 @@
 
     // Restore the saved roster (including spawned/removed/edited agents)
     // when available; otherwise fall back to the default office staff.
-    const savedAgents = Array.isArray(persistedState?.agents)
-      ? persistedState.agents.filter(saved => saved && ROLE_CONFIG[saved.role]).slice(0, MAX_AGENTS)
+    const savedAgentsAll = Array.isArray(persistedState?.agents)
+      ? persistedState.agents.filter(saved => saved && ROLE_CONFIG[saved.role])
       : [];
+    // Reserve a slot for the Coordinator we may have to re-add, so a
+    // save with 30 non-Coordinators restores 30 agents, not 31.
+    const savedAgents = savedAgentsAll.slice(
+      0,
+      savedAgentsAll.some(saved => saved.role === "Coordinator")
+        ? MAX_AGENTS
+        : MAX_AGENTS - 1
+    );
     if (savedAgents.length) {
       const validBackgroundTasks = ["auto", "survey", "gather", "build", "patrol", "diagnose", "hold"];
       const seenIds = new Set();
@@ -2562,7 +2682,8 @@
               ? (seenIds.add(saved.id), saved.id)
               : undefined,
             personality: saved.personality,
-            model: saved.model
+            model: saved.model,
+            carrying: saved.carrying
           }
         );
       }
@@ -2664,7 +2785,7 @@
     // Selected agent's destination guide: a light trail along its V2
     // cached path plus a pulsing ring at the destination. Fades out
     // as the agent arrives and hides when it is idle.
-    const GUIDE_MAX_POINTS = 66;
+    const GUIDE_MAX_POINTS = 256; // long paths still reach the destination ring
     const guidePositions = new Float32Array(GUIDE_MAX_POINTS * 3);
     const guideGeometry = new THREE.BufferGeometry();
     guideGeometry.setAttribute("position", new THREE.BufferAttribute(guidePositions, 3));
@@ -3058,9 +3179,17 @@
     // Push away from neighbours so robots queue/deflect instead of
     // overlapping or passing through each other. A small tangential
     // component makes head-on encounters resolve to one side.
+    // Coordinator and hold-position agents are anchored: neighbours
+    // deflect around them, but separation never shoves them away.
+    function isAnchored(agent) {
+      return agent.role === "Coordinator"
+        || (agent.task === "hold" && !agent.currentUserTask);
+    }
+
     function separationVelocity(agent, out) {
       out.x = 0;
       out.z = 0;
+      if (isAnchored(agent)) return out;
       const position = agent.group.position;
       for (const other of agents) {
         if (other === agent) continue;
@@ -3068,7 +3197,18 @@
         const dz = position.z - other.group.position.z;
         const distance = Math.hypot(dx, dz);
         const comfort = 0.85;
-        if (distance >= comfort || distance === 0) continue;
+        if (distance >= comfort) continue;
+        if (distance < 0.001) {
+          // Exact overlap (restored/spawned on one spot): pick a
+          // deterministic per-pair direction so they still separate.
+          const lo = Math.min(agent.id, other.id);
+          const hi = Math.max(agent.id, other.id);
+          const angle = ((lo * 37 + hi * 17) % 360) * Math.PI / 180;
+          const dir = agent.id === lo ? 1 : -1;
+          out.x += Math.cos(angle) * 1.7 * dir;
+          out.z += Math.sin(angle) * 1.7 * dir;
+          continue;
+        }
         const strength = (comfort - distance) / comfort;
         const nx = dx / distance;
         const nz = dz / distance;
@@ -3122,16 +3262,29 @@
       // clip through each other at speed, so resolve any remaining
       // overlap positionally (the mover yields; stationary agents and
       // the Coordinator hold their ground).
-      if (agent.role !== "Coordinator") {
+      if (!isAnchored(agent)) {
         for (const other of agents) {
           if (other === agent) continue;
           const dx = position.x - other.group.position.x;
           const dz = position.z - other.group.position.z;
           const distance = Math.hypot(dx, dz);
-          if (distance >= 0.5 || distance === 0) continue;
-          const push = (0.5 - distance) / distance;
-          const pushedX = position.x + dx * push;
-          const pushedZ = position.z + dz * push;
+          if (distance >= 0.5) continue;
+          let pushX;
+          let pushZ;
+          if (distance < 0.001) {
+            const lo = Math.min(agent.id, other.id);
+            const hi = Math.max(agent.id, other.id);
+            const angle = ((lo * 37 + hi * 17) % 360) * Math.PI / 180;
+            const dir = agent.id === lo ? 1 : -1;
+            pushX = Math.cos(angle) * 0.5 * dir;
+            pushZ = Math.sin(angle) * 0.5 * dir;
+          } else {
+            const push = (0.5 - distance) / distance;
+            pushX = dx * push;
+            pushZ = dz * push;
+          }
+          const pushedX = position.x + pushX;
+          const pushedZ = position.z + pushZ;
           if (!NAV.insideObstacle(pushedX, pushedZ, 0.08)) {
             position.x = pushedX;
             position.z = pushedZ;
@@ -3154,6 +3307,22 @@
       if (dt > 0.051) {
         const steps = Math.ceil(dt / 0.05);
         for (let i = 0; i < steps; i++) stopAgent(agent, dt / steps);
+        return;
+      }
+      if (isAnchored(agent)) {
+        // Steer back to the anchor instead of accepting separation
+        // pushes; velocity eases to zero on the spot, so legs settle
+        // instead of swinging while sliding.
+        const dx = agent.anchor.x - agent.group.position.x;
+        const dz = agent.anchor.z - agent.group.position.z;
+        const distance = Math.hypot(dx, dz);
+        const speed = Math.min(1.2, distance * 2.5);
+        integrateMovement(
+          agent,
+          distance > 0.01 ? dx / distance * speed : 0,
+          distance > 0.01 ? dz / distance * speed : 0,
+          dt
+        );
         return;
       }
       separationVelocity(agent, separationScratch);
@@ -3254,7 +3423,11 @@
       return best;
     }
 
-    function addBuilding(position) {
+    // Lazily built by pickAgent(); declared here so deployed
+    // modules can register themselves as click occluders too.
+    let pickOccluders = null;
+
+    function addBuilding(position, options = {}) {
       const group = new THREE.Group();
       const pod = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.45, 1.0), darkMetalMat);
       pod.position.y = 0.725;
@@ -3267,7 +3440,21 @@
       group.position.copy(position);
       scene.add(group);
       buildings.push(group);
-      showToast(`🏗️ AI module deployed (${buildings.length} / ${totalSites})`, "done");
+      // The pod is a real obstacle now (1.3 x 1.0 footprint), for
+      // both fresh deployments and modules restored from a save.
+      NAV.addObstacle({ x: position.x, z: position.z, hw: 0.65, hd: 0.5, rot: 0 });
+      if (pickOccluders) pickOccluders.push(pod, holo);
+      // Cached routes may cross the new module; repath everyone.
+      agents.forEach(clearPath);
+      if (!options.silent) {
+        showToast(`🏗️ AI module deployed (${buildings.length} / ${totalSites})`, "done");
+      }
+    }
+
+    // Rebuild modules a previous session deployed (marked built
+    // when the persisted economy was applied above).
+    for (const site of constructionSites) {
+      if (site.built) addBuilding(site.pos, { silent: true });
     }
 
     function releaseClaimedSite(agent) {
@@ -3443,8 +3630,18 @@
       }
 
       if (activeTask === "hold") {
-        stopAgent(agent, dt);
-        agent.state = "Holding position (standby)";
+        const anchorDistance = Math.hypot(
+          agent.anchor.x - position.x,
+          agent.anchor.z - position.z
+        );
+        if (anchorDistance > 0.6) {
+          // Returning from a desk etc.: pathfind, don't cut corners.
+          moveToward(agent, agent.anchor, dt);
+          agent.state = "Returning to hold position";
+        } else {
+          stopAgent(agent, dt);
+          agent.state = "Holding position (standby)";
+        }
         return;
       }
 
@@ -3466,6 +3663,7 @@
             materials += agent.carrying;
             agent.carrying = 0;
             agent.state = "Data cores uploaded";
+            saveState();
           }
         } else {
           if (!agent.resource?.active) agent.resource = nearestResource(position);
@@ -3482,6 +3680,7 @@
               agent.carrying++;
               agent.resource = null;
               agent.state = "Data core secured";
+              saveState();
             }
           }
         }
@@ -3520,6 +3719,7 @@
             agent.targetSite.built = true;
             materials -= 4;
             addBuilding(agent.targetSite.pos);
+            saveState();
             agent.targetSite = null;
             agent.cooldown = 3;
             agent.celebrateTimer = 0.9;
@@ -3592,6 +3792,7 @@
     const editModelEl = document.getElementById("edit-model");
     const editPersonalityEl = document.getElementById("edit-personality");
     const editorMessageEl = document.getElementById("editor-message");
+    const taskMessageEl = document.getElementById("task-message");
     const removeAgentBtn = document.getElementById("remove-agent");
     const toastsEl = document.getElementById("toasts");
     const dashBusyEl = document.getElementById("dash-busy");
@@ -3643,16 +3844,59 @@
 
     function flyToAgent(agent) {
       if (!agent) return;
-      const target = _camDelta.set(
+      const target = new THREE.Vector3(
         agent.group.position.x, 1.0, agent.group.position.z
-      ).clone();
-      // Keep the current viewing direction, just move closer and
-      // frame the robot; enforce a minimum height so we never end
-      // up at floor level looking through furniture.
+      );
+      // Prefer the current viewing direction, but try rotated /
+      // closer / higher framings until the camera ends in open
+      // space with a clear line to the robot — selecting someone
+      // in the conference or server room must not park the camera
+      // behind a partition or inside a rack.
       _camOffset.copy(camera.position).sub(controls.target);
-      _camOffset.setLength(10.5);
-      if (_camOffset.y < 5.5) _camOffset.y = 5.5;
-      startCameraAnim(target.clone().add(_camOffset), target);
+      const baseAngle = Math.atan2(_camOffset.x, _camOffset.z);
+      const clearView = pos => {
+        if (pos.x < -13.8 || pos.x > 13.8 || pos.z < -11.8 || pos.z > 11.8) return false;
+        if (pos.y < 4.5 && NAV.insideObstacle(pos.x, pos.z, 0)) return false;
+        for (let i = 1; i < 12; i++) {
+          const t = i / 12;
+          const x = target.x + (pos.x - target.x) * t;
+          const y = target.y + (pos.y - target.y) * t;
+          const z = target.z + (pos.z - target.z) * t;
+          // Below partition height, the sight line must stay out of
+          // furniture/partitions (glass panes are not nav obstacles
+          // at full height, but their footprints are, so this also
+          // keeps the camera out of the conference room walls).
+          // Ignore the robot's immediate surroundings (desk edge,
+          // HQ pad) — only real blockers further out matter.
+          if (Math.hypot(x - target.x, z - target.z) < 1.3) continue;
+          if (y < 3.4 && NAV.insideObstacle(x, z, 0)) return false;
+        }
+        return true;
+      };
+      let chosen = null;
+      for (const distance of [10.5, 8.5, 7]) {
+        for (const turn of [0, 0.52, -0.52, 1.05, -1.05, 1.57, -1.57, 2.09, -2.09, Math.PI]) {
+          const angle = baseAngle + turn;
+          const height = Math.max(5.5, distance * 0.55);
+          const horizontal = Math.sqrt(Math.max(1, distance * distance - height * height));
+          const pos = new THREE.Vector3(
+            target.x + Math.sin(angle) * horizontal,
+            target.y + height,
+            target.z + Math.cos(angle) * horizontal
+          );
+          if (clearView(pos)) { chosen = pos; break; }
+        }
+        if (chosen) break;
+      }
+      if (!chosen) {
+        // Fallback: high and clamped inside the office.
+        chosen = new THREE.Vector3(
+          THREE.MathUtils.clamp(target.x + Math.sin(baseAngle) * 6, -13, 13),
+          9,
+          THREE.MathUtils.clamp(target.z + Math.cos(baseAngle) * 6, -11, 11)
+        );
+      }
+      startCameraAnim(chosen, target);
     }
 
     function goOverview() {
@@ -3690,6 +3934,9 @@
         _camDelta.multiplyScalar(Math.min(1, dt * 4));
         camera.position.add(_camDelta);
         controls.target.add(_camDelta);
+        camera.position.x = THREE.MathUtils.clamp(camera.position.x, -16, 16);
+        camera.position.z = THREE.MathUtils.clamp(camera.position.z, -14, 14);
+        camera.position.y = Math.max(camera.position.y, 1.6);
       }
     }
     // Roster DOM nodes are built once per membership/selection change;
@@ -3856,6 +4103,7 @@
         editModelEl.value = agent.model;
         editPersonalityEl.value = agent.personality;
         editorMessageEl.textContent = "";
+        taskMessageEl.textContent = "";
         taskPromptEl.value = "";
       } else {
         selectedPanel.style.display = "none";
@@ -3967,10 +4215,12 @@
       if (!selectedAgent) return;
       const prompt = taskPromptEl.value.trim();
       if (!prompt) {
-        editorMessageEl.textContent = "Type a task first, then assign it.";
+        // Warning lives next to the Assign button, not in the editor.
+        taskMessageEl.textContent = "Type a task first, then assign it.";
         taskPromptEl.focus();
         return;
       }
+      taskMessageEl.textContent = "";
       assignUserTask(selectedAgent, prompt);
       taskPromptEl.value = "";
       updateUI();
@@ -4002,6 +4252,13 @@
       // fixed so the office always keeps exactly one.
       const newRole = editRoleEl.value;
       if (agent.role !== "Coordinator" && newRole !== "Coordinator" && ROLE_CONFIG[newRole] && newRole !== agent.role) {
+        // Carried cores are uploaded, not stranded in the carry pose
+        // forever under a role that never hauls them home.
+        if (agent.carrying > 0) {
+          materials += agent.carrying;
+          agent.carrying = 0;
+          agent.poseHint = "idle";
+        }
         agent.role = newRole;
         agent.color = ROLE_CONFIG[newRole].color;
         agent.speed = ROLE_CONFIG[newRole].speed;
@@ -4037,6 +4294,18 @@
     selectedTask.addEventListener("change", event => {
       if (!selectedAgent) return;
       selectedAgent.task = event.target.value;
+      if (selectedAgent.task === "hold") {
+        // Hold where you stand right now.
+        selectedAgent.anchor.x = selectedAgent.group.position.x;
+        selectedAgent.anchor.z = selectedAgent.group.position.z;
+      }
+      const stillGathering = selectedAgent.task === "gather"
+        || (selectedAgent.task === "auto" && selectedAgent.role === "Harvester");
+      if (!stillGathering && selectedAgent.carrying > 0) {
+        materials += selectedAgent.carrying;
+        selectedAgent.carrying = 0;
+        selectedAgent.poseHint = "idle";
+      }
       selectedAgent.target = null;
       selectedAgent.resource = null;
       clearPath(selectedAgent);
@@ -4084,6 +4353,10 @@
       }
       agent.taskQueue.length = 0;
       agent.currentUserTask = null;
+      // No camera flight/follow/hover may outlive the removed robot.
+      cameraAnim.active = false;
+      setFollowMode(false);
+      if (hoveredAgent === agent) hideTooltip();
       scene.remove(agent.group);
       disposeAgent(agent);
       const idx = agents.indexOf(agent);
@@ -4096,12 +4369,45 @@
 
     document.getElementById("close-selected").addEventListener("click", () => selectAgent(null));
 
+    function buildPickOccluders() {
+      // Opaque scene meshes that can hide a robot: walls, furniture,
+      // racks, modules. Excludes agent parts, noRaycast visuals
+      // (strips/hologram/particles), glass (opacity 0.22 — you can
+      // see the robot, so clicking it is fair), and flat floor/rug/
+      // desk-top slabs whose height would false-positive on feet.
+      const list = [];
+      const box = new THREE.Box3();
+      scene.traverse(object => {
+        if (!object.isMesh || object.userData.agent) return;
+        if (object.raycast !== THREE.Mesh.prototype.raycast) return;
+        const materials = Array.isArray(object.material)
+          ? object.material
+          : [object.material];
+        if (materials.every(m => m && m.transparent && m.opacity < 0.5)) return;
+        box.setFromObject(object);
+        if (box.max.y - box.min.y < 0.15) return;
+        list.push(object);
+      });
+      return list;
+    }
+
     function pickAgent(clientX, clientY) {
       pointer.x = clientX / innerWidth * 2 - 1;
       pointer.y = -(clientY / innerHeight) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(agents.map(a => a.group), true);
-      return hits.find(hit => hit.object.userData.agent)?.object.userData.agent || null;
+      const agentHit = hits.find(hit => hit.object.userData.agent);
+      if (!agentHit) return null;
+      // Occlusion: if furniture/a wall is closer than the robot
+      // (label sprites included), the click belongs to the room,
+      // not to a robot hiding behind it. Small tolerance so a
+      // robot standing right against a desk stays clickable.
+      if (!pickOccluders) pickOccluders = buildPickOccluders();
+      const blockers = raycaster.intersectObjects(pickOccluders, false);
+      if (blockers.length && blockers[0].distance < agentHit.distance - 0.05) {
+        return null;
+      }
+      return agentHit.object.userData.agent;
     }
 
     renderer.domElement.addEventListener("pointerdown", event => {
@@ -4352,6 +4658,13 @@
 
     // Phase V4 keyboard shortcuts. Ignored while typing in any
     // field so task prompts, names, and search behave normally.
+    // Buttons drop focus after a mouse click so Space/arrows go to
+    // the shortcuts, not to re-pressing the last button.
+    document.addEventListener("click", event => {
+      const button = event.target.closest?.("button");
+      if (button) button.blur();
+    });
+
     document.addEventListener("keydown", event => {
       const target = event.target;
       if (target && (
@@ -4362,10 +4675,10 @@
       )) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const key = event.key;
-      // Let Space activate a focused button natively instead of
-      // also toggling pause.
-      if (key === " " && target && target.tagName === "BUTTON") return;
       if (key === " ") {
+        // Space is pause, even if a button still has focus from the
+        // last click — it must not re-trigger that button.
+        if (target && target.tagName === "BUTTON") target.blur();
         event.preventDefault();
         pauseBtn.click();
       } else if (key === "1" || key === "2" || key === "3") {
@@ -4400,23 +4713,35 @@
     }
 
     function applyTheme() {
+      // NOTE: scene.environmentIntensity does not exist on three
+      // r160 (added r163) — setting it was a silent no-op and night
+      // stayed bright. Per-material envMapIntensity is the r160
+      // way to dim the PBR environment reflections.
+      const envIntensity = nightMode ? 0.12 : 0.75;
+      scene.traverse(object => {
+        const materials = Array.isArray(object.material)
+          ? object.material
+          : object.material ? [object.material] : [];
+        for (const material of materials) {
+          if ("envMapIntensity" in material) material.envMapIntensity = envIntensity;
+        }
+      });
       if (nightMode) {
-        scene.background.setHex(0x0b1220);
-        scene.fog.color.setHex(0x0b1220);
+        scene.background.setHex(0x070d18);
+        scene.fog.color.setHex(0x070d18);
         hemisphere.color.setHex(0x93c5fd);
-        hemisphere.groundColor.setHex(0x1e293b);
-        hemisphere.intensity = 0.38;
+        hemisphere.groundColor.setHex(0x0f172a);
+        hemisphere.intensity = 0.14;
         sun.color.setHex(0xbfdbfe);
-        sun.intensity = 0.55;
-        warmCove.intensity = 3.4;
-        serverGlow.intensity = 5.2;
-        scene.environmentIntensity = 0.35;
-        renderer.toneMappingExposure = 1.0;
-        ledMat.emissiveIntensity = 2.6;
-        bladeMat.emissiveIntensity = 3.2;
-        beaconMat.emissiveIntensity = 2.6;
-        monitorMat.emissiveIntensity = 1.3;
-        v3GlowFactor = 1.7;
+        sun.intensity = 0.22;
+        warmCove.intensity = 4.2;
+        serverGlow.intensity = 6.5;
+        renderer.toneMappingExposure = 0.78;
+        ledMat.emissiveIntensity = 3.0;
+        bladeMat.emissiveIntensity = 3.6;
+        beaconMat.emissiveIntensity = 3.0;
+        monitorMat.emissiveIntensity = 1.5;
+        v3GlowFactor = 1.9;
       } else {
         scene.background.setHex(0xf1f3f5);
         scene.fog.color.setHex(0xf1f3f5);
@@ -4427,7 +4752,6 @@
         sun.intensity = 2.1;
         warmCove.intensity = 2.2;
         serverGlow.intensity = 3.2;
-        scene.environmentIntensity = 0.75;
         renderer.toneMappingExposure = 1.05;
         ledMat.emissiveIntensity = 1.6;
         bladeMat.emissiveIntensity = 2.0;
@@ -4450,6 +4774,32 @@
       applyTheme();
     });
     applyTheme();
+
+    // Multi-tab safety: if another tab writes the save, this tab
+    // stops persisting immediately (so its stale state can never
+    // overwrite the newer one, including via beforeunload) and
+    // offers a reload to sync. Least destructive option: nothing
+    // is auto-reloaded while the user might be typing a task.
+    let externalChangeBanner = null;
+    addEventListener("storage", event => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      if (event.newValue === lastSavedString) return;
+      if (persistenceSuspended) return;
+      persistenceSuspended = true;
+      clearTimeout(saveTimer);
+      showToast("⚠️ Agent Valley changed in another tab. Saving paused here — reload to sync.", "error");
+      if (!externalChangeBanner) {
+        externalChangeBanner = el("div", "toast error");
+        externalChangeBanner.style.cssText =
+          "position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:7;pointer-events:auto;display:flex;gap:10px;align-items:center";
+        const text = el("span", "", "This tab is out of date (changed in another tab).");
+        const reloadBtn = el("button", "", "Reload to sync");
+        reloadBtn.type = "button";
+        reloadBtn.addEventListener("click", () => location.reload());
+        externalChangeBanner.append(text, reloadBtn);
+        document.body.append(externalChangeBanner);
+      }
+    });
 
     const clock = new THREE.Clock();
 
