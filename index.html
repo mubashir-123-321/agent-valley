@@ -1127,43 +1127,85 @@
       );
     }
 
-    function makeTextSprite(text, { width = 512, height = 96, fontSize = 32, bg = "rgba(18, 24, 30, .82)" } = {}) {
+    function makeTextSprite(text, { width = 512, height = 96, fontSize = 32, bg = "rgba(18, 24, 30, .82)", dotColor = null } = {}) {
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
       const ctx = canvas.getContext("2d");
       ctx.fillStyle = bg;
-      ctx.fillRect(12, 10, width - 24, height - 20);
+      if (typeof ctx.roundRect === "function") {
+        ctx.beginPath();
+        ctx.roundRect(8, 8, width - 16, height - 16, (height - 16) / 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(12, 10, width - 24, height - 20);
+      }
+      const textX = dotColor ? width / 2 + 18 : width / 2;
+      if (dotColor) {
+        ctx.fillStyle = dotColor;
+        ctx.beginPath();
+        ctx.arc(42, height / 2, 13, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.fillStyle = "white";
       ctx.font = `600 ${fontSize}px system-ui`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       // Shrink long names/statuses instead of letting them overflow.
       let size = fontSize;
-      while (ctx.measureText(text).width > width - 48 && size > 16) {
+      const maxTextWidth = width - (dotColor ? 110 : 56);
+      while (ctx.measureText(text).width > maxTextWidth && size > 16) {
         size -= 2;
         ctx.font = `600 ${size}px system-ui`;
       }
-      ctx.fillText(text, width / 2, height / 2 + 1);
-      return new THREE.CanvasTexture(canvas);
+      ctx.fillText(text, textX, height / 2 + 1);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
     }
 
-    function makeLabel(text) {
+    // Visual status shared by eyes, ring, chest core, and the label dot.
+    const STATUS_COLORS = {
+      idle: null, // falls back to the role colour
+      thinking: 0xf59e0b,
+      working: null,
+      done: 0x22c55e
+    };
+
+    function agentVisualColor(agent) {
+      // Coordinator's roster colour is near-white; cyan reads far better
+      // as a glowing accent on a white robot shell.
+      return agent.role === "Coordinator" ? 0x38bdf8 : agent.color;
+    }
+
+    function statusColorHex(agent) {
+      return STATUS_COLORS[agent.visualStatus] ?? agentVisualColor(agent);
+    }
+
+    function makeLabel() {
       const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
-          map: makeTextSprite(text),
+          map: makeTextSprite("", { width: 384, height: 72, fontSize: 30 }),
           transparent: true,
           depthTest: false
         })
       );
-      sprite.scale.set(2.4, 0.45, 1);
-      sprite.position.y = 2.15;
+      sprite.scale.set(1.78, 0.34, 1);
+      sprite.position.y = 2.2;
       return sprite;
     }
 
-    function updateAgentLabel(agent) {
+    function updateAgentLabel(agent, force = false) {
+      // Redraw only when something visible actually changed (name, role
+      // colour, or status category) — never per frame.
+      const dot = `#${statusColorHex(agent).toString(16).padStart(6, "0")}`;
+      const key = `${agent.name}|${agent.role}|${dot}`;
+      if (!force && agent.labelKey === key) return;
+      agent.labelKey = key;
       const oldTexture = agent.label.material.map;
-      agent.label.material.map = makeTextSprite(agent.name);
+      agent.label.material.map = makeTextSprite(agent.name, {
+        width: 384, height: 72, fontSize: 30, dotColor: dot
+      });
       agent.label.material.needsUpdate = true;
       oldTexture?.dispose();
     }
@@ -1176,8 +1218,8 @@
           depthTest: false
         })
       );
-      sprite.scale.set(3.1, 0.47, 1);
-      sprite.position.y = 2.68;
+      sprite.scale.set(2.75, 0.42, 1);
+      sprite.position.y = 2.6;
       sprite.visible = false;
       return sprite;
     }
@@ -1222,72 +1264,266 @@
       return candidate;
     }
 
-    // Stylized Realistic Humanoid Staff Model
+// --- Phase V1: futuristic robot agents --------------------------------
+    // Geometries and shell/joint materials are shared across all robots so
+    // 30 agents stay cheap; only accent/eye/ring materials are per-agent
+    // (they pulse and change colour with status). disposeAgent() skips
+    // anything in these shared sets.
+    const ROBOT_GEO = {
+      torso: new THREE.CapsuleGeometry(0.24, 0.34, 6, 18),
+      pelvis: new THREE.SphereGeometry(0.22, 18, 14),
+      chestPlate: new THREE.SphereGeometry(0.2, 18, 14),
+      chestCore: new THREE.SphereGeometry(0.065, 14, 12),
+      stripe: new THREE.TorusGeometry(0.245, 0.018, 8, 32),
+      head: new THREE.SphereGeometry(0.255, 24, 18),
+      visor: new THREE.SphereGeometry(0.215, 24, 18),
+      eye: new THREE.SphereGeometry(0.036, 12, 10),
+      earDisc: new THREE.CylinderGeometry(0.075, 0.075, 0.045, 18),
+      neck: new THREE.CylinderGeometry(0.07, 0.085, 0.14, 14),
+      shoulder: new THREE.SphereGeometry(0.095, 14, 12),
+      upperArm: new THREE.CapsuleGeometry(0.062, 0.2, 5, 12),
+      forearm: new THREE.CapsuleGeometry(0.055, 0.18, 5, 12),
+      hand: new THREE.SphereGeometry(0.065, 12, 10),
+      thigh: new THREE.CapsuleGeometry(0.082, 0.24, 5, 12),
+      shin: new THREE.CapsuleGeometry(0.07, 0.22, 5, 12),
+      joint: new THREE.SphereGeometry(0.07, 12, 10),
+      foot: new THREE.BoxGeometry(0.13, 0.06, 0.24),
+      ring: new THREE.TorusGeometry(0.4, 0.028, 8, 40),
+      ringDisc: new THREE.CircleGeometry(0.38, 32),
+      antenna: new THREE.CylinderGeometry(0.014, 0.014, 0.34, 8),
+      antennaTip: new THREE.SphereGeometry(0.045, 12, 10),
+      backpack: new THREE.BoxGeometry(0.34, 0.46, 0.16),
+      tank: new THREE.CapsuleGeometry(0.06, 0.26, 5, 12),
+      coreGem: new THREE.OctahedronGeometry(0.085),
+      helmetBand: new THREE.TorusGeometry(0.262, 0.045, 10, 32),
+      lamp: new THREE.SphereGeometry(0.05, 12, 10),
+      toolHandle: new THREE.CylinderGeometry(0.022, 0.022, 0.3, 8),
+      toolHead: new THREE.BoxGeometry(0.16, 0.07, 0.07),
+      shield: new THREE.CylinderGeometry(0.24, 0.24, 0.035, 24),
+      crossV: new THREE.BoxGeometry(0.055, 0.17, 0.03),
+      crossH: new THREE.BoxGeometry(0.17, 0.055, 0.03),
+      halo: new THREE.TorusGeometry(0.3, 0.022, 8, 40),
+      crownLight: new THREE.SphereGeometry(0.04, 10, 8)
+    };
+    const ROBOT_MAT = {
+      shell: new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.28, metalness: 0.12 }),
+      shellSoft: new THREE.MeshStandardMaterial({ color: 0xdbe4ec, roughness: 0.42, metalness: 0.08 }),
+      joint: new THREE.MeshStandardMaterial({ color: 0x1c242e, roughness: 0.45, metalness: 0.45 }),
+      visor: new THREE.MeshStandardMaterial({ color: 0x0a1420, roughness: 0.16, metalness: 0.35 })
+    };
+    const SHARED_GEOMETRIES = new Set(Object.values(ROBOT_GEO));
+    const SHARED_MATERIALS = new Set(Object.values(ROBOT_MAT));
+
+    function robotMesh(geometry, material, x = 0, y = 0, z = 0) {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      return mesh;
+    }
+
+    // Role accessories, rebuilt whenever the editor changes an agent's role
+    // so the robot in the scene always matches its job.
+    function buildAccessories(agent) {
+      for (const group of [agent.headAccessory, agent.bodyAccessory, agent.leftArmAccessory, agent.rightArmAccessory]) {
+        group.clear();
+      }
+      agent.accessoryTip = null;
+      agent.halo = null;
+      const accent = agent.accentMat;
+      const dark = ROBOT_MAT.joint;
+
+      if (agent.role === "Scout") {
+        const antenna = robotMesh(ROBOT_GEO.antenna, dark, 0.14, 0.36, 0);
+        antenna.rotation.z = -0.28;
+        const tip = robotMesh(ROBOT_GEO.antennaTip, accent, 0.235, 0.52, 0);
+        agent.headAccessory.add(antenna, tip);
+        agent.accessoryTip = tip;
+      } else if (agent.role === "Harvester") {
+        const pack = robotMesh(ROBOT_GEO.backpack, ROBOT_MAT.shellSoft, 0, 1.0, -0.29);
+        const tankL = robotMesh(ROBOT_GEO.tank, dark, -0.11, 1.02, -0.4);
+        const tankR = robotMesh(ROBOT_GEO.tank, dark, 0.11, 1.02, -0.4);
+        const holder = robotMesh(ROBOT_GEO.stripe, accent, 0, 0.78, -0.42);
+        holder.scale.setScalar(0.55);
+        const gem = robotMesh(ROBOT_GEO.coreGem, accent, 0, 0.78, -0.42);
+        agent.bodyAccessory.add(pack, tankL, tankR, holder, gem);
+        agent.accessoryTip = gem;
+      } else if (agent.role === "Builder") {
+        const band = robotMesh(ROBOT_GEO.helmetBand, accent, 0, 0.1, 0);
+        band.rotation.x = Math.PI / 2 - 0.35;
+        const lamp = robotMesh(ROBOT_GEO.lamp, accent, 0, 0.16, 0.25);
+        agent.headAccessory.add(band, lamp);
+        agent.accessoryTip = lamp;
+        const handle = robotMesh(ROBOT_GEO.toolHandle, dark, 0, -0.62, 0.08);
+        handle.rotation.x = 0.5;
+        const head = robotMesh(ROBOT_GEO.toolHead, accent, 0, -0.72, 0.15);
+        agent.rightArmAccessory.add(handle, head);
+      } else if (agent.role === "Guard") {
+        const band = robotMesh(ROBOT_GEO.helmetBand, dark, 0, 0.13, 0);
+        band.rotation.x = Math.PI / 2 - 0.18;
+        const crest = robotMesh(ROBOT_GEO.lamp, accent, 0, 0.24, 0.1);
+        crest.scale.set(1.6, 0.7, 1.6);
+        agent.headAccessory.add(band, crest);
+        const shield = robotMesh(ROBOT_GEO.shield, ROBOT_MAT.shellSoft, -0.1, -0.42, 0.1);
+        shield.rotation.x = Math.PI / 2;
+        shield.rotation.y = 0.35;
+        const shieldCore = robotMesh(ROBOT_GEO.chestCore, accent, -0.14, -0.42, 0.2);
+        shieldCore.scale.setScalar(0.8);
+        agent.leftArmAccessory.add(shield, shieldCore);
+      } else if (agent.role === "Medic") {
+        const crossMat = accent;
+        const v = robotMesh(ROBOT_GEO.crossV, crossMat, 0, 1.17, 0.245);
+        const h = robotMesh(ROBOT_GEO.crossH, crossMat, 0, 1.17, 0.245);
+        agent.bodyAccessory.add(v, h);
+        const band = robotMesh(ROBOT_GEO.helmetBand, ROBOT_MAT.shellSoft, 0, 0.12, 0);
+        band.rotation.x = Math.PI / 2 - 0.25;
+        const headCrossV = robotMesh(ROBOT_GEO.crossV, crossMat, 0, 0.18, 0.23);
+        headCrossV.scale.setScalar(0.65);
+        const headCrossH = robotMesh(ROBOT_GEO.crossH, crossMat, 0, 0.18, 0.23);
+        headCrossH.scale.setScalar(0.65);
+        agent.headAccessory.add(band, headCrossV, headCrossH);
+      } else if (agent.role === "Coordinator") {
+        const halo = robotMesh(ROBOT_GEO.halo, accent, 0, 0.42, 0);
+        halo.rotation.x = Math.PI / 2;
+        agent.headAccessory.add(halo);
+        agent.halo = halo;
+        for (let i = 0; i < 3; i++) {
+          const a = (i / 3) * Math.PI * 2;
+          const light = robotMesh(
+            ROBOT_GEO.crownLight, accent,
+            Math.cos(a) * 0.3, 0.42, Math.sin(a) * 0.3
+          );
+          agent.headAccessory.add(light);
+        }
+      }
+      // New accessory meshes must stay clickable/selectable.
+      agent.group.traverse(object => object.userData.agent = agent);
+    }
+
     function createAgent(role, name, position, phase = 0, task = "auto", options = {}) {
       const safeRole = ROLE_CONFIG[role] ? role : "Scout";
-      const { color, hair, speed } = ROLE_CONFIG[safeRole];
+      const { color, speed } = ROLE_CONFIG[safeRole];
+      const visualColor = safeRole === "Coordinator" ? 0x38bdf8 : color;
       const group = new THREE.Group();
       group.position.copy(position);
 
-      const skinMat = new THREE.MeshStandardMaterial({ color: 0xebba94, roughness: 0.6 });
-      const outfitMat = new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
-      const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, roughness: 0.75 });
-      const hairMat = new THREE.MeshStandardMaterial({ color: hair, roughness: 0.8 });
-
-      function makeLimb(w, h, d, mat, yOffset) {
-        const pivot = new THREE.Group();
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-        mesh.position.y = yOffset;
-        mesh.castShadow = true;
-        pivot.add(mesh);
-        return pivot;
-      }
-
-      const leftLeg = makeLimb(0.15, 0.56, 0.17, pantsMat, -0.28);
-      leftLeg.position.set(-0.1, 0.56, 0);
-      const rightLeg = makeLimb(0.15, 0.56, 0.17, pantsMat, -0.28);
-      rightLeg.position.set(0.1, 0.56, 0);
-      group.add(leftLeg, rightLeg);
-
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.62, 0.24), outfitMat);
-      torso.position.y = 0.88;
-      torso.castShadow = true;
-      group.add(torso);
-
-      const leftArm = makeLimb(0.12, 0.48, 0.13, outfitMat, -0.22);
-      leftArm.position.set(-0.29, 1.14, 0);
-      const rightArm = makeLimb(0.12, 0.48, 0.13, outfitMat, -0.22);
-      rightArm.position.set(0.29, 1.14, 0);
-      group.add(leftArm, rightArm);
-
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 16, 14), skinMat);
-      head.position.y = 1.41;
-      head.castShadow = true;
-      group.add(head);
-
-      const hairCap = new THREE.Mesh(
-        new THREE.SphereGeometry(0.22, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
-        hairMat
-      );
-      hairCap.position.y = 1.44;
-      group.add(hairCap);
-
-      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111827 });
-      [-0.075, 0.075].forEach(ex => {
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 6), eyeMat);
-        eye.position.set(ex, 1.42, 0.19);
-        group.add(eye);
+      // Per-agent glowing materials (status colour/pulse); everything else
+      // comes from the shared robot asset sets above.
+      const accentMat = new THREE.MeshStandardMaterial({
+        color: visualColor, emissive: visualColor, emissiveIntensity: 1.15,
+        roughness: 0.3, metalness: 0.1
+      });
+      const eyeMat = new THREE.MeshStandardMaterial({
+        color: visualColor, emissive: visualColor, emissiveIntensity: 2.2,
+        roughness: 0.2
+      });
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: visualColor, transparent: true, opacity: 0.75
+      });
+      const ringDiscMat = new THREE.MeshBasicMaterial({
+        color: visualColor, transparent: true, opacity: 0.14, depthWrite: false
       });
 
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.38, 0.025, 6, 32),
-        new THREE.MeshBasicMaterial({ color })
-      );
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.03;
-      group.add(ring);
+      const robot = new THREE.Group();
+      group.add(robot);
 
-      const label = makeLabel(name);
+      // Legs: hip pivots keep the existing walk-swing animation working.
+      function makeLeg(side) {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.11, 0.58, 0);
+        const thigh = robotMesh(ROBOT_GEO.thigh, ROBOT_MAT.shell, 0, -0.16, 0);
+        const knee = robotMesh(ROBOT_GEO.joint, ROBOT_MAT.joint, 0, -0.31, 0.01);
+        const shin = robotMesh(ROBOT_GEO.shin, ROBOT_MAT.shellSoft, 0, -0.42, 0);
+        const foot = robotMesh(ROBOT_GEO.foot, ROBOT_MAT.joint, 0, -0.555, 0.045);
+        const toeLight = robotMesh(ROBOT_GEO.crownLight, accentMat, 0, -0.545, 0.16);
+        toeLight.scale.set(1.4, 0.55, 0.7);
+        pivot.add(thigh, knee, shin, foot, toeLight);
+        return pivot;
+      }
+      const leftLeg = makeLeg(-1);
+      const rightLeg = makeLeg(1);
+      robot.add(leftLeg, rightLeg);
+
+      const pelvis = robotMesh(ROBOT_GEO.pelvis, ROBOT_MAT.joint, 0, 0.63, 0);
+      pelvis.scale.set(1.12, 0.68, 0.82);
+      robot.add(pelvis);
+
+      const torso = robotMesh(ROBOT_GEO.torso, ROBOT_MAT.shell, 0, 0.99, 0);
+      torso.scale.set(1.06, 1, 0.8);
+      const chestPlate = robotMesh(ROBOT_GEO.chestPlate, ROBOT_MAT.joint, 0, 1.03, 0.1);
+      chestPlate.scale.set(0.92, 1.05, 0.62);
+      const chestCore = robotMesh(ROBOT_GEO.chestCore, accentMat, 0, 1.03, 0.235);
+      const waistStripe = robotMesh(ROBOT_GEO.stripe, accentMat, 0, 0.8, 0);
+      waistStripe.rotation.x = Math.PI / 2;
+      waistStripe.scale.set(1.02, 0.82, 1);
+      robot.add(torso, chestPlate, chestCore, waistStripe);
+
+      function makeArm(side) {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.34, 1.17, 0);
+        const shoulder = robotMesh(ROBOT_GEO.shoulder, ROBOT_MAT.shell, 0, 0, 0);
+        const shoulderLight = robotMesh(ROBOT_GEO.crownLight, accentMat, side * 0.07, 0.03, 0.04);
+        const upper = robotMesh(ROBOT_GEO.upperArm, ROBOT_MAT.shell, side * 0.025, -0.17, 0);
+        upper.rotation.z = side * 0.1;
+        const elbow = robotMesh(ROBOT_GEO.joint, ROBOT_MAT.joint, side * 0.045, -0.32, 0);
+        elbow.scale.setScalar(0.85);
+        const forearm = robotMesh(ROBOT_GEO.forearm, ROBOT_MAT.shellSoft, side * 0.055, -0.45, 0.01);
+        forearm.rotation.z = side * 0.06;
+        const hand = robotMesh(ROBOT_GEO.hand, ROBOT_MAT.joint, side * 0.065, -0.6, 0.02);
+        pivot.add(shoulder, shoulderLight, upper, elbow, forearm, hand);
+        return pivot;
+      }
+      const leftArm = makeArm(-1);
+      const rightArm = makeArm(1);
+      robot.add(leftArm, rightArm);
+
+      const neck = robotMesh(ROBOT_GEO.neck, ROBOT_MAT.joint, 0, 1.34, 0);
+      robot.add(neck);
+
+      const headGroup = new THREE.Group();
+      headGroup.position.y = 1.56;
+      const head = robotMesh(ROBOT_GEO.head, ROBOT_MAT.shell, 0, 0, 0);
+      head.scale.set(1, 0.94, 0.94);
+      const visor = robotMesh(ROBOT_GEO.visor, ROBOT_MAT.visor, 0, -0.015, 0.085);
+      visor.scale.set(1.04, 0.74, 0.74);
+      const topStripe = robotMesh(ROBOT_GEO.stripe, accentMat, 0, 0.13, 0);
+      topStripe.rotation.x = Math.PI / 2 - 0.5;
+      topStripe.scale.set(0.72, 0.72, 1);
+      headGroup.add(head, visor, topStripe);
+
+      const eyes = [-1, 1].map(side => {
+        const eye = robotMesh(ROBOT_GEO.eye, eyeMat, side * 0.088, 0.005, 0.238);
+        eye.scale.set(1.65, 0.62, 0.45);
+        eye.castShadow = false;
+        headGroup.add(eye);
+        return eye;
+      });
+      [-1, 1].forEach(side => {
+        const ear = robotMesh(ROBOT_GEO.earDisc, ROBOT_MAT.joint, side * 0.255, 0, 0);
+        ear.rotation.z = Math.PI / 2;
+        const earLight = robotMesh(ROBOT_GEO.crownLight, accentMat, side * 0.285, 0, 0);
+        earLight.scale.set(0.55, 1, 1);
+        headGroup.add(ear, earLight);
+      });
+      robot.add(headGroup);
+
+      const headAccessory = new THREE.Group();
+      const bodyAccessory = new THREE.Group();
+      const leftArmAccessory = new THREE.Group();
+      const rightArmAccessory = new THREE.Group();
+      headGroup.add(headAccessory);
+      robot.add(bodyAccessory);
+      leftArm.add(leftArmAccessory);
+      rightArm.add(rightArmAccessory);
+
+      const ring = new THREE.Mesh(ROBOT_GEO.ring, ringMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.035;
+      const ringDisc = new THREE.Mesh(ROBOT_GEO.ringDisc, ringDiscMat);
+      ringDisc.rotation.x = -Math.PI / 2;
+      ringDisc.position.y = 0.025;
+      group.add(ring, ringDisc);
+
+      const label = makeLabel();
       const bubble = makeBubble();
       group.add(label, bubble);
       scene.add(group);
@@ -1301,12 +1537,31 @@
         name,
         color,
         group,
+        robot,
+        headGroup,
+        eyes,
         label,
+        labelKey: "",
         bubble,
         bubbleText: "",
         bubbleTimer: 0,
-        outfitMat,
-        ringMat: ring.material,
+        accentMat,
+        eyeMat,
+        ring,
+        ringMat,
+        ringDiscMat,
+        chestCore,
+        headAccessory,
+        bodyAccessory,
+        leftArmAccessory,
+        rightArmAccessory,
+        accessoryTip: null,
+        halo: null,
+        visualStatus: "idle",
+        doneFlash: 0,
+        blinkTimer: 1.5 + (agentId % 7) * 0.53,
+        blinkPhase: 0,
+        isMoving: false,
         leftLeg,
         rightLeg,
         leftArm,
@@ -1337,9 +1592,94 @@
         phase
       };
 
+      buildAccessories(agent);
+      updateAgentLabel(agent, true);
       group.traverse(object => object.userData.agent = agent);
       agents.push(agent);
       return agent;
+    }
+
+    // Per-frame robot life: blinking, eye/ring status colour, gentle bob.
+    // Only material colours/scales change here — no texture redraws except
+    // the label dot when the status category actually flips.
+    function updateRobotVisual(agent, dt) {
+      if (agent.doneFlash > 0) agent.doneFlash = Math.max(0, agent.doneFlash - dt);
+
+      let status = "idle";
+      if (agent.doneFlash > 0) {
+        status = "done";
+      } else if (agent.currentUserTask) {
+        const atDesk = agent.role === "Coordinator"
+          || distanceXZ(agent.group.position, agent.workPoint) < 0.4;
+        status = !atDesk || agent.workTimer > agent.workDuration * 0.62
+          ? "thinking"
+          : "working";
+      } else if (agent.taskQueue.length) {
+        status = "thinking";
+      }
+      if (status !== agent.visualStatus) {
+        agent.visualStatus = status;
+        updateAgentLabel(agent);
+      }
+
+      const statusHex = statusColorHex(agent);
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 6 + agent.phase);
+      const busy = status === "thinking" || status === "working";
+      agent.eyeMat.color.setHex(statusHex);
+      agent.eyeMat.emissive.setHex(statusHex);
+      agent.eyeMat.emissiveIntensity = status === "done" ? 2.8 : busy ? 2.1 + pulse * 1.1 : 2.0;
+      agent.accentMat.emissiveIntensity = busy ? 1.25 + pulse * 0.85 : 1.1;
+      agent.ringMat.color.setHex(statusHex);
+      agent.ringDiscMat.color.setHex(statusHex);
+
+      const selected = agent === selectedAgent;
+      const ringScale = (selected ? 1.22 : 1) + (busy ? pulse * 0.07 : 0)
+        + (status === "done" ? pulse * 0.05 : 0);
+      agent.ring.scale.set(ringScale, ringScale, 1);
+      agent.ringDiscMat.opacity = selected ? 0.3 : busy ? 0.2 : 0.13;
+      agent.ringMat.opacity = selected ? 1 : 0.78;
+      const labelScale = selected ? 1.14 : 1;
+      agent.label.scale.set(1.78 * labelScale, 0.34 * labelScale, 1);
+
+      // Blinking: brief eyelid squash every few seconds, offset per agent.
+      agent.blinkTimer -= dt;
+      if (agent.blinkTimer <= 0) {
+        agent.blinkPhase = 0.13;
+        agent.blinkTimer = 2.4 + ((agent.id * 37) % 10) * 0.31;
+      }
+      let eyeScaleY = 0.62;
+      if (agent.blinkPhase > 0) {
+        agent.blinkPhase -= dt;
+        eyeScaleY = 0.1;
+      }
+      const lookX = Math.sin(elapsed * 0.7 + agent.phase) * 0.014;
+      const lookY = Math.cos(elapsed * 0.53 + agent.phase) * 0.007;
+      agent.eyes.forEach((eye, index) => {
+        eye.scale.y = eyeScaleY;
+        eye.position.x = (index === 0 ? -0.088 : 0.088) + lookX;
+        eye.position.y = 0.005 + lookY;
+      });
+
+      // Subtle head scan when idle; steady focus while working.
+      const targetHeadY = busy || status === "done"
+        ? 0
+        : Math.sin(elapsed * 0.45 + agent.phase) * 0.1;
+      agent.headGroup.rotation.y += (targetHeadY - agent.headGroup.rotation.y) * Math.min(1, dt * 5);
+      agent.headGroup.rotation.x = busy ? 0.08 : Math.sin(elapsed * 0.8 + agent.phase) * 0.025;
+
+      agent.robot.position.y = agent.isMoving
+        ? Math.abs(Math.sin(agent.walkCycle)) * 0.035
+        : Math.sin(elapsed * 2 + agent.phase) * 0.008;
+      agent.chestCore.scale.setScalar(busy ? 1 + pulse * 0.22 : 1);
+
+      if (agent.accessoryTip) {
+        const tipScale = 1 + pulse * (agent.role === "Scout" ? 0.45 : 0.2);
+        agent.accessoryTip.scale.setScalar(tipScale);
+      }
+      if (agent.halo) {
+        agent.halo.rotation.z += dt * 0.9;
+        agent.halo.position.y = 0.42 + Math.sin(elapsed * 2.2 + agent.phase) * 0.025;
+      }
     }
 
     const initialSpecs = [
@@ -1457,6 +1797,7 @@
     });
 
     function animateWalk(agent, isMoving, dt) {
+      agent.isMoving = isMoving;
       if (isMoving) {
         agent.walkCycle += dt * agent.speed * 4.5;
         const swing = Math.sin(agent.walkCycle) * 0.55;
@@ -1601,6 +1942,7 @@
       task.completedAt = new Date().toISOString();
       agent.currentUserTask = null;
       agent.workTimer = 0;
+      agent.doneFlash = 2.4;
       agent.state = "Task complete — returning to duties";
       setBubble(agent, "✅ Done");
       agent.bubbleTimer = 3;
@@ -1919,6 +2261,8 @@
       } else {
         selectedPanel.style.display = "none";
       }
+      // Refresh selection ring/label emphasis even while paused.
+      agents.forEach(a => updateRobotVisual(a, 0));
       renderRoster();
       updateSelectedTaskInfo();
       updateUI();
@@ -2021,8 +2365,15 @@
         agent.role = newRole;
         agent.color = ROLE_CONFIG[newRole].color;
         agent.speed = ROLE_CONFIG[newRole].speed;
-        agent.outfitMat.color.setHex(agent.color);
-        agent.ringMat.color.setHex(agent.color);
+        const visualColor = agentVisualColor(agent);
+        agent.accentMat.color.setHex(visualColor);
+        agent.accentMat.emissive.setHex(visualColor);
+        agent.eyeMat.color.setHex(visualColor);
+        agent.eyeMat.emissive.setHex(visualColor);
+        agent.ringMat.color.setHex(visualColor);
+        agent.ringDiscMat.color.setHex(visualColor);
+        buildAccessories(agent);
+        updateAgentLabel(agent, true);
         releaseClaimedSite(agent);
         agent.target = null;
         agent.resource = null;
@@ -2053,11 +2404,16 @@
 
     function disposeAgent(agent) {
       agent.group.traverse(object => {
-        object.geometry?.dispose();
+        // Shared robot geometries/materials stay alive for other agents;
+        // only per-agent assets (accent/eye/ring, label/bubble) are freed.
+        if (object.geometry && !SHARED_GEOMETRIES.has(object.geometry)) {
+          object.geometry.dispose();
+        }
         const materialsToDispose = Array.isArray(object.material)
           ? object.material
           : object.material ? [object.material] : [];
         for (const material of materialsToDispose) {
+          if (SHARED_MATERIALS.has(material)) continue;
           material.map?.dispose();
           material.dispose();
         }
@@ -2123,7 +2479,10 @@
       if (!paused) {
         const step = dt * simulationSpeed;
         elapsed += step;
-        agents.forEach(agent => updateAgent(agent, step));
+        agents.forEach(agent => {
+          updateAgent(agent, step);
+          updateRobotVisual(agent, step);
+        });
 
         for (const resource of resources) {
           resource.mesh.rotation.y += step;
