@@ -23,6 +23,7 @@ An interactive 3D multi-agent office built with **Three.js** in a single self-co
 - **Persistence:** Your roster (including spawned, removed, and edited agents), tasks, activity, banked data cores, carried cores, and deployed AI modules are saved in `localStorage` and restored on reload. Queued tasks resume (all of them, however many); a task that was mid-flight is safely re-queued. If another tab changes the save, this tab pauses saving and offers a reload instead of overwriting it.
 - **Simulation controls:** Pause/resume, adjust speed from `0.25x` to `3x`, collapse the HUD, and orbit/zoom/pan the camera. The layout adapts to smaller screens.
 
+- **A+C aesthetic restyle:** Cozy isometric diorama meets clean white minimal — warm pale-wood plank floor and white walls on a navy diorama plinth with teal glow trim, wood desk tops, pastel furniture, bookshelf, rugs, floor/pendant lamps, wall art and window glow, bigger cuter robots with pastel role accents, and light glassy HUD panels. Day is warm and bright; night is navy with neon glow. Layout, navigation, and all features unchanged.
 - **Bug-fix pass:** Minimap no longer covers the HUD (and hides on narrow screens); the Coordinator/hold agents can't be shoved off their spot; clicking/hovering respects walls and furniture; deployed modules are solid obstacles; night mode is properly dark on Three r160; camera flights avoid ending behind partitions and zoom goes closer; role changes upload carried cores instead of stranding them; removing an agent cancels its camera flight/follow/hover.
 
 ## Tech Stack
