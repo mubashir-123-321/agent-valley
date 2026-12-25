@@ -1002,16 +1002,357 @@
     const tasks = [];
     const activity = [];
 
-    // Sensible standing points beside the existing workstations/tables.
-    // Agents walk here to "work" on an assigned task.
-    const WORK_POINTS = [
-      new THREE.Vector3(-2.8, 0, -1.1),
-      new THREE.Vector3(3.2, 0, 2.0),
-      new THREE.Vector3(-3.8, 0, 6.6),
-      new THREE.Vector3(8.5, 0, 5.8),
-      new THREE.Vector3(-10.8, 0, -7.1),
-      new THREE.Vector3(1.9, 0, 1.4)
+    // --- Phase V2: navigation grid + pathfinding -------------------------
+    // Pure logic (no THREE) between the NAV markers so it can be extracted
+    // and unit-tested in Node. Obstacles mirror the scene layout above:
+    // walls/glass, server racks, pod lounge, conference table, the three
+    // curved workstations (rotated rects), lounge furniture, strategy
+    // table, whiteboard, coffee island + stools, plants, and the HQ core.
+    // Rects are {x, z, hw, hd, rot}; circles are {x, z, r}. When furniture
+    // moves in the scene, update this list to match.
+    // === NAV START ===
+    const NAV = (() => {
+      const BOUNDS = { minX: -13.6, maxX: 13.6, minZ: -11.6, maxZ: 11.6 };
+      const CELL = 0.4;
+      const AGENT_RADIUS = 0.32;
+      const COLS = Math.round((BOUNDS.maxX - BOUNDS.minX) / CELL);
+      const ROWS = Math.round((BOUNDS.maxZ - BOUNDS.minZ) / CELL);
+
+      const OBSTACLES = [
+        // Glass partitions (conference room keeps a doorway gap at its
+        // south-east corner so the room stays reachable).
+        { x: 0.95, z: 10.6, hw: 0.06, hd: 1.35, rot: 0 },
+        { x: -6.5, z: 11.95, hw: 7.5, hd: 0.06, rot: 0 },
+        { x: -11.25, z: -5.2, hw: 2.65, hd: 0.06, rot: 0 },
+        { x: -7.7, z: -8.95, hw: 0.06, hd: 2.85, rot: 0 },
+        // Credenza under the AI AGENTS sign.
+        { x: -6.8, z: -11.5, hw: 1.6, hd: 0.33, rot: 0 },
+        // Curved pod lounge (wall + sofa + table as one disc).
+        { x: 0.2, z: -9.2, r: 2.6 },
+        // Conference table including its chairs.
+        { x: -10.8, z: -8.6, hw: 1.8, hd: 1.45, rot: 0 },
+        // Curved workstations: footprint centre sits 0.55 behind the desk
+        // origin, rotated with the desk.
+        { x: -2.99, z: -2.98, hw: 1.85, hd: 1.15, rot: 0.35 },
+        { x: 3.44, z: 0.1, hw: 1.85, hd: 1.15, rot: -0.45 },
+        { x: -3.94, z: 4.67, hw: 1.85, hd: 1.15, rot: 0.25 },
+        // Front-left lounge.
+        { x: -9.5, z: 3.6, hw: 1.7, hd: 0.53, rot: 0 },
+        { x: -11.2, z: 5.8, hw: 0.48, hd: 0.48, rot: 0 },
+        { x: -7.8, z: 5.8, hw: 0.48, hd: 0.48, rot: 0 },
+        { x: -9.5, z: 5.4, r: 0.75 },
+        // Strategy table including chairs, whiteboard, coffee island.
+        { x: 8.5, z: 7.2, hw: 2.1, hd: 1.61, rot: 0 },
+        { x: 11.6, z: 3.5, hw: 1.9, hd: 0.08, rot: -0.35 },
+        { x: 10.6, z: -2.5, hw: 0.75, hd: 1.9, rot: 0 },
+        // Central HQ core / beacon ring (agents stand on the pad edge).
+        { x: 0, z: 0, r: 1.15 }
+      ];
+      // Server racks (two rows of four).
+      for (let i = 0; i < 4; i++) {
+        OBSTACLES.push({ x: 4.6 + i * 1.45, z: -10.5, hw: 0.5, hd: 0.75, rot: 0 });
+        OBSTACLES.push({ x: 4.6 + i * 1.45, z: -7.8, hw: 0.5, hd: 0.75, rot: 0 });
+      }
+      // Bar stools along the coffee island.
+      for (let i = 0; i < 4; i++) {
+        OBSTACLES.push({ x: 9.45, z: -3.7 + i * 0.8, r: 0.24 });
+      }
+      // Potted plants, matching addPlant() calls in the scene.
+      for (const [x, z, s] of [
+        [-7.2, -5.2, 1.1], [2.7, -7.8, 1.15], [-12.5, 2.2, 1.1],
+        [-6.2, 8.8, 1.0], [5.4, 9.5, 1.0], [12.5, 0.5, 1.1],
+        [-0.6, -2.5, 0.85], [5.2, 0.8, 0.85]
+      ]) {
+        OBSTACLES.push({ x, z, r: 0.34 * s });
+      }
+      for (const obstacle of OBSTACLES) {
+        if (obstacle.rot) {
+          obstacle.cos = Math.cos(obstacle.rot);
+          obstacle.sin = Math.sin(obstacle.rot);
+        }
+      }
+
+      function insideObstacle(x, z, pad) {
+        for (const obstacle of OBSTACLES) {
+          const dx = x - obstacle.x;
+          const dz = z - obstacle.z;
+          if (obstacle.r !== undefined) {
+            const rr = obstacle.r + pad;
+            if (dx * dx + dz * dz < rr * rr) return true;
+          } else if (obstacle.rot) {
+            const lx = dx * obstacle.cos - dz * obstacle.sin;
+            const lz = dx * obstacle.sin + dz * obstacle.cos;
+            if (Math.abs(lx) < obstacle.hw + pad && Math.abs(lz) < obstacle.hd + pad) return true;
+          } else if (Math.abs(dx) < obstacle.hw + pad && Math.abs(dz) < obstacle.hd + pad) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function isWalkable(x, z, pad = AGENT_RADIUS) {
+        return x > BOUNDS.minX + 0.1 && x < BOUNDS.maxX - 0.1
+          && z > BOUNDS.minZ + 0.1 && z < BOUNDS.maxZ - 0.1
+          && !insideObstacle(x, z, pad);
+      }
+
+      const blocked = new Uint8Array(COLS * ROWS);
+      const cellX = col => BOUNDS.minX + (col + 0.5) * CELL;
+      const cellZ = row => BOUNDS.minZ + (row + 0.5) * CELL;
+      for (let row = 0; row < ROWS; row++) {
+        for (let col = 0; col < COLS; col++) {
+          if (insideObstacle(cellX(col), cellZ(row), AGENT_RADIUS)) {
+            blocked[row * COLS + col] = 1;
+          }
+        }
+      }
+
+      function nearestCell(x, z) {
+        let best = -1;
+        let bestDistance = Infinity;
+        for (let row = 0; row < ROWS; row++) {
+          for (let col = 0; col < COLS; col++) {
+            const index = row * COLS + col;
+            if (blocked[index]) continue;
+            const dx = cellX(col) - x;
+            const dz = cellZ(row) - z;
+            const distance = dx * dx + dz * dz;
+            if (distance < bestDistance) {
+              bestDistance = distance;
+              best = index;
+            }
+          }
+        }
+        return best;
+      }
+
+      function nearestWalkablePoint(x, z) {
+        if (isWalkable(x, z)) return { x, z };
+        const index = nearestCell(x, z);
+        return { x: cellX(index % COLS), z: cellZ(Math.floor(index / COLS)) };
+      }
+
+      function hasLineOfSight(ax, az, bx, bz) {
+        const distance = Math.hypot(bx - ax, bz - az);
+        const steps = Math.max(1, Math.ceil(distance / 0.12));
+        for (let i = 1; i < steps; i++) {
+          const t = i / steps;
+          // Slightly tighter than the grid margin so smoothed routes can
+          // hug corners without clipping furniture.
+          if (!isWalkable(ax + (bx - ax) * t, az + (bz - az) * t, 0.24)) return false;
+        }
+        return true;
+      }
+
+      // A* scratch buffers, reused across searches via a generation stamp
+      // so pathfinding allocates almost nothing in the hot loop.
+      const gScore = new Float32Array(COLS * ROWS);
+      const fScore = new Float32Array(COLS * ROWS);
+      const cameFrom = new Int32Array(COLS * ROWS);
+      const seenStamp = new Int32Array(COLS * ROWS);
+      const closedStamp = new Int32Array(COLS * ROWS);
+      let generation = 0;
+
+      function findPath(start, target) {
+        if (Math.hypot(target.x - start.x, target.z - start.z) < 0.05) {
+          return [{ x: target.x, z: target.z }];
+        }
+        const startIndex = nearestCell(start.x, start.z);
+        const goalIndex = nearestCell(target.x, target.z);
+        generation++;
+        const goalCol = goalIndex % COLS;
+        const goalRow = Math.floor(goalIndex / COLS);
+        const heuristic = index => {
+          const dc = Math.abs((index % COLS) - goalCol);
+          const dr = Math.abs(Math.floor(index / COLS) - goalRow);
+          return (Math.max(dc, dr) + 0.4142 * Math.min(dc, dr)) * CELL;
+        };
+
+        // Binary heap of cell indices ordered by fScore.
+        const heap = [startIndex];
+        seenStamp[startIndex] = generation;
+        cameFrom[startIndex] = -1;
+        gScore[startIndex] = 0;
+        fScore[startIndex] = heuristic(startIndex);
+        const heapPush = index => {
+          heap.push(index);
+          let i = heap.length - 1;
+          while (i > 0) {
+            const parent = (i - 1) >> 1;
+            if (fScore[heap[parent]] <= fScore[heap[i]]) break;
+            [heap[parent], heap[i]] = [heap[i], heap[parent]];
+            i = parent;
+          }
+        };
+        const heapPop = () => {
+          const top = heap[0];
+          const last = heap.pop();
+          if (heap.length) {
+            heap[0] = last;
+            let i = 0;
+            for (;;) {
+              const left = i * 2 + 1;
+              const right = left + 1;
+              let smallest = i;
+              if (left < heap.length && fScore[heap[left]] < fScore[heap[smallest]]) smallest = left;
+              if (right < heap.length && fScore[heap[right]] < fScore[heap[smallest]]) smallest = right;
+              if (smallest === i) break;
+              [heap[smallest], heap[i]] = [heap[i], heap[smallest]];
+              i = smallest;
+            }
+          }
+          return top;
+        };
+
+        let reached = false;
+        while (heap.length) {
+          const current = heapPop();
+          if (closedStamp[current] === generation) continue;
+          closedStamp[current] = generation;
+          if (current === goalIndex) { reached = true; break; }
+          const col = current % COLS;
+          const row = Math.floor(current / COLS);
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              if (!dc && !dr) continue;
+              const nextCol = col + dc;
+              const nextRow = row + dr;
+              if (nextCol < 0 || nextCol >= COLS || nextRow < 0 || nextRow >= ROWS) continue;
+              const next = nextRow * COLS + nextCol;
+              if (blocked[next] || closedStamp[next] === generation) continue;
+              // No cutting corners diagonally past blocked cells.
+              if (dc && dr && (blocked[row * COLS + nextCol] || blocked[nextRow * COLS + col])) continue;
+              const stepCost = (dc && dr ? 1.4142 : 1) * CELL;
+              const tentative = gScore[current] + stepCost;
+              if (seenStamp[next] === generation && tentative >= gScore[next]) continue;
+              seenStamp[next] = generation;
+              cameFrom[next] = current;
+              gScore[next] = tentative;
+              fScore[next] = tentative + heuristic(next);
+              heapPush(next);
+            }
+          }
+        }
+
+        if (!reached) {
+          // Unreachable target: head for the closest reachable point
+          // instead of freezing or walking through furniture.
+          return [nearestWalkablePoint(target.x, target.z)];
+        }
+
+        const cells = [];
+        for (let index = goalIndex; index !== -1; index = cameFrom[index]) {
+          cells.push(index);
+        }
+        cells.reverse();
+        const points = cells.map(index => ({
+          x: cellX(index % COLS),
+          z: cellZ(Math.floor(index / COLS))
+        }));
+        // Finish on the exact target when it is outside the furniture
+        // itself (it may sit inside the comfort margin, e.g. a data core
+        // beside a rack); otherwise stop at the nearest reachable cell.
+        if (!insideObstacle(target.x, target.z, 0.02)) {
+          points.push({ x: target.x, z: target.z });
+        }
+
+        // Greedy line-of-sight smoothing so routes curve naturally
+        // instead of stair-stepping along the grid.
+        const smoothed = [];
+        let anchor = { x: start.x, z: start.z };
+        let i = 0;
+        while (i < points.length) {
+          let furthest = i;
+          for (let j = points.length - 1; j > i; j--) {
+            if (hasLineOfSight(anchor.x, anchor.z, points[j].x, points[j].z)) {
+              furthest = j;
+              break;
+            }
+          }
+          smoothed.push(points[furthest]);
+          anchor = points[furthest];
+          i = furthest + 1;
+        }
+        return smoothed;
+      }
+
+      return { findPath, isWalkable, nearestWalkablePoint, insideObstacle, BOUNDS, OBSTACLES };
+    })();
+    // === NAV END ===
+
+    // Home desks: standing points beside the workstations/tables, each
+    // with the point the agent faces while working there. Every agent
+    // claims the least-loaded desk, so assigned tasks send them to "their"
+    // desk; extra agents sharing a desk queue beside it.
+    const HOME_DESKS = [
+      { x: -2.8, z: -1.0, faceX: -2.8, faceZ: -2.5 },
+      { x: -1.05, z: -1.55, faceX: -2.8, faceZ: -2.5 },
+      { x: 3.2, z: 2.05, faceX: 3.2, faceZ: 0.6 },
+      { x: 5.15, z: 2.0, faceX: 3.2, faceZ: 0.6 },
+      { x: -3.8, z: 6.65, faceX: -3.8, faceZ: 5.2 },
+      { x: -1.9, z: 6.0, faceX: -3.8, faceZ: 5.2 },
+      { x: 8.5, z: 5.0, faceX: 8.5, faceZ: 7.2 },
+      { x: 6.9, z: 5.0, faceX: 8.5, faceZ: 7.2 },
+      { x: -10.8, z: -6.6, faceX: -10.8, faceZ: -8.6 },
+      { x: -12.2, z: -6.6, faceX: -10.8, faceZ: -8.6 },
+      { x: 8.5, z: -2.5, faceX: 10.6, faceZ: -2.5 },
+      { x: 2.3, z: 1.7, faceX: 0, faceZ: 0 }
     ];
+
+    function assignHomeDesk(agent) {
+      if (agent.role === "Coordinator") {
+        agent.homeDesk = -1;
+        agent.workPoint = new THREE.Vector3(0, 0, 0);
+        agent.deskFacing = agent.group.rotation.y;
+        return;
+      }
+      const loads = HOME_DESKS.map(() => 0);
+      for (const other of agents) {
+        if (other !== agent && other.homeDesk >= 0) loads[other.homeDesk]++;
+      }
+      let best = 0;
+      let bestScore = Infinity;
+      HOME_DESKS.forEach((desk, index) => {
+        const distance = Math.hypot(
+          desk.x - agent.group.position.x,
+          desk.z - agent.group.position.z
+        );
+        const score = loads[index] * 100 + distance;
+        if (score < bestScore) {
+          bestScore = score;
+          best = index;
+        }
+      });
+      const desk = HOME_DESKS[best];
+      agent.homeDesk = best;
+      agent.workPoint = new THREE.Vector3(desk.x, 0, desk.z);
+      agent.deskFacing = Math.atan2(desk.faceX - desk.x, desk.faceZ - desk.z);
+    }
+
+    // When several agents share a home desk and work at once, later ones
+    // stand in a short queue beside it instead of overlapping.
+    function refreshWorkPoint(agent) {
+      if (agent.homeDesk < 0) return;
+      const desk = HOME_DESKS[agent.homeDesk];
+      const slot = agents.filter(other =>
+        other !== agent && other.homeDesk === agent.homeDesk && other.currentUserTask
+      ).length;
+      if (!slot) {
+        agent.workPoint.set(desk.x, 0, desk.z);
+        return;
+      }
+      const perpX = Math.cos(agent.deskFacing);
+      const perpZ = -Math.sin(agent.deskFacing);
+      for (const side of [1, -1]) {
+        const x = desk.x + perpX * slot * 0.62 * side;
+        const z = desk.z + perpZ * slot * 0.62 * side;
+        if (NAV.isWalkable(x, z, 0.2)) {
+          agent.workPoint.set(x, 0, z);
+          return;
+        }
+      }
+      agent.workPoint.set(desk.x, 0, desk.z);
+    }
 
     function loadPersistedState() {
       try {
@@ -1120,11 +1461,14 @@
     }
 
     function randomDestination() {
-      return new THREE.Vector3(
-        THREE.MathUtils.randFloat(-11.5, 11.5),
-        0,
-        THREE.MathUtils.randFloat(-9.5, 9.5)
-      );
+      // Wander targets must be standable, not inside furniture.
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const x = THREE.MathUtils.randFloat(-11.5, 11.5);
+        const z = THREE.MathUtils.randFloat(-9.5, 9.5);
+        if (NAV.isWalkable(x, z)) return new THREE.Vector3(x, 0, z);
+      }
+      const point = NAV.nearestWalkablePoint(0, 4);
+      return new THREE.Vector3(point.x, 0, point.z);
     }
 
     function makeTextSprite(text, { width = 512, height = 96, fontSize = 32, bg = "rgba(18, 24, 30, .82)", dotColor = null } = {}) {
@@ -1404,7 +1748,14 @@
       const { color, speed } = ROLE_CONFIG[safeRole];
       const visualColor = safeRole === "Coordinator" ? 0x38bdf8 : color;
       const group = new THREE.Group();
-      group.position.copy(position);
+      // Never spawn inside furniture (saved positions included); the
+      // Coordinator anchors the HQ pad itself, so it is exempt.
+      if (safeRole === "Coordinator") {
+        group.position.copy(position);
+      } else {
+        const snapped = NAV.nearestWalkablePoint(position.x, position.z);
+        group.position.set(snapped.x, 0, snapped.z);
+      }
 
       // Per-agent glowing materials (status colour/pulse); everything else
       // comes from the shared robot asset sets above.
@@ -1515,6 +1866,12 @@
       leftArm.add(leftArmAccessory);
       rightArm.add(rightArmAccessory);
 
+      // Data core carried in both hands while a Harvester hauls one home.
+      const carriedCore = robotMesh(ROBOT_GEO.coreGem, accentMat, 0, 0.92, 0.44);
+      carriedCore.scale.setScalar(1.6);
+      carriedCore.visible = false;
+      robot.add(carriedCore);
+
       const ring = new THREE.Mesh(ROBOT_GEO.ring, ringMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 0.035;
@@ -1557,6 +1914,7 @@
         rightArmAccessory,
         accessoryTip: null,
         halo: null,
+        carriedCore,
         visualStatus: "idle",
         doneFlash: 0,
         blinkTimer: 1.5 + (agentId % 7) * 0.53,
@@ -1567,6 +1925,20 @@
         leftArm,
         rightArm,
         walkCycle: 0,
+        // Phase V2 movement/animation state.
+        heading: 0,
+        vel: { x: 0, z: 0 },
+        currentSpeed: 0,
+        nav: { path: [], index: 0, targetX: NaN, targetZ: NaN, repath: 0 },
+        stuckTimer: 0,
+        poseHint: "idle",
+        celebrateTimer: 0,
+        lookTimer: 2 + (agentId % 5),
+        lookDuration: 0,
+        lookYaw: 0,
+        homeDesk: -1,
+        deskFacing: 0,
+        patrolTarget: new THREE.Vector3(),
         speed,
         task,
         personality: typeof options.personality === "string" && options.personality.trim()
@@ -1580,7 +1952,7 @@
         currentUserTask: null,
         workTimer: 0,
         workDuration: 0,
-        workPoint: WORK_POINTS[agentId % WORK_POINTS.length],
+        workPoint: new THREE.Vector3(0, 0, 0),
         state: "Initializing",
         target: null,
         targetSite: null,
@@ -1595,6 +1967,9 @@
       buildAccessories(agent);
       updateAgentLabel(agent, true);
       group.traverse(object => object.userData.agent = agent);
+      // Claim a home desk before joining the roster so load counts only
+      // include agents already in the office.
+      assignHomeDesk(agent);
       agents.push(agent);
       return agent;
     }
@@ -1652,7 +2027,8 @@
         agent.blinkPhase -= dt;
         eyeScaleY = 0.1;
       }
-      const lookX = Math.sin(elapsed * 0.7 + agent.phase) * 0.014;
+      const lookX = Math.sin(elapsed * 0.7 + agent.phase) * 0.014
+        + agent.headGroup.rotation.y * 0.02;
       const lookY = Math.cos(elapsed * 0.53 + agent.phase) * 0.007;
       agent.eyes.forEach((eye, index) => {
         eye.scale.y = eyeScaleY;
@@ -1660,16 +2036,111 @@
         eye.position.y = 0.005 + lookY;
       });
 
-      // Subtle head scan when idle; steady focus while working.
+      // Head life: scan while idle, glance at a nearby teammate now and
+      // then, steady focus while working.
+      agent.lookTimer -= dt;
+      if (agent.lookTimer <= 0) {
+        agent.lookTimer = 3 + Math.random() * 4;
+        let nearest = null;
+        let nearestDistance = 4.5;
+        for (const other of agents) {
+          if (other === agent) continue;
+          const distance = distanceXZ(agent.group.position, other.group.position);
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearest = other;
+          }
+        }
+        if (nearest && !busy) {
+          const worldAngle = Math.atan2(
+            nearest.group.position.x - agent.group.position.x,
+            nearest.group.position.z - agent.group.position.z
+          );
+          let relative = worldAngle - agent.heading;
+          while (relative > Math.PI) relative -= Math.PI * 2;
+          while (relative < -Math.PI) relative += Math.PI * 2;
+          agent.lookYaw = THREE.MathUtils.clamp(relative, -0.65, 0.65);
+          agent.lookDuration = 1.6;
+        }
+      }
+      if (agent.lookDuration > 0) agent.lookDuration -= dt;
       const targetHeadY = busy || status === "done"
         ? 0
-        : Math.sin(elapsed * 0.45 + agent.phase) * 0.1;
+        : agent.lookDuration > 0
+          ? agent.lookYaw
+          : Math.sin(elapsed * 0.45 + agent.phase) * 0.14;
       agent.headGroup.rotation.y += (targetHeadY - agent.headGroup.rotation.y) * Math.min(1, dt * 5);
-      agent.headGroup.rotation.x = busy ? 0.08 : Math.sin(elapsed * 0.8 + agent.phase) * 0.025;
+      agent.headGroup.rotation.x = busy
+        ? 0.1
+        : Math.sin(elapsed * 0.8 + agent.phase) * 0.025;
 
-      agent.robot.position.y = agent.isMoving
-        ? Math.abs(Math.sin(agent.walkCycle)) * 0.035
-        : Math.sin(elapsed * 2 + agent.phase) * 0.008;
+      // --- Phase V2 pose layer -------------------------------------------
+      // Behaviour code sets agent.poseHint; here it becomes arm targets
+      // that are always blended, so poses never snap.
+      if (agent.celebrateTimer > 0) agent.celebrateTimer -= dt;
+      const speedRatio = THREE.MathUtils.clamp(
+        agent.currentSpeed / Math.max(agent.speed, 0.001), 0, 1
+      );
+      let pose = agent.poseHint || "idle";
+      if (agent.celebrateTimer > 0) pose = "celebrate";
+      else if (agent.carrying > 0 && pose !== "type") pose = "carry";
+      else if (pose === "idle" && agent.currentSpeed > 0.12) pose = "walk";
+
+      const t = elapsed + agent.phase;
+      let leftArmX = Math.sin(t * 1.6) * 0.06;
+      let rightArmX = Math.cos(t * 1.6) * 0.06;
+      let armSpread = 0.07 + Math.sin(t * 2) * 0.015;
+      if (pose === "walk") {
+        const swing = Math.sin(agent.walkCycle) * 0.5 * speedRatio;
+        leftArmX = -swing;
+        rightArmX = swing;
+        armSpread = 0.09;
+      } else if (pose === "type") {
+        leftArmX = -0.88 + Math.sin(elapsed * 13 + agent.phase) * 0.13;
+        rightArmX = -0.88 + Math.cos(elapsed * 13 + agent.phase) * 0.13;
+        armSpread = 0.16;
+      } else if (pose === "carry") {
+        leftArmX = -1.02 + Math.sin(t * 2.2) * 0.03;
+        rightArmX = -1.02 + Math.cos(t * 2.2) * 0.03;
+        armSpread = 0.2;
+      } else if (pose === "build") {
+        leftArmX = -0.72 + Math.sin(elapsed * 3.2 + agent.phase) * 0.1;
+        rightArmX = -1.15 + Math.sin(elapsed * 7 + agent.phase) * 0.38;
+        armSpread = 0.14;
+      } else if (pose === "talk") {
+        leftArmX = -0.3 + Math.cos(elapsed * 4.2 + agent.phase) * 0.16;
+        rightArmX = -0.62 + Math.sin(elapsed * 5 + agent.phase) * 0.3;
+        armSpread = 0.12;
+      } else if (pose === "celebrate") {
+        leftArmX = -2.7 + Math.sin(elapsed * 10 + agent.phase) * 0.18;
+        rightArmX = -2.7 + Math.cos(elapsed * 10 + agent.phase) * 0.18;
+        armSpread = 0.35;
+      }
+      const blend = Math.min(1, dt * 10);
+      agent.leftArm.rotation.x += (leftArmX - agent.leftArm.rotation.x) * blend;
+      agent.rightArm.rotation.x += (rightArmX - agent.rightArm.rotation.x) * blend;
+      agent.leftArm.rotation.z += (-armSpread - agent.leftArm.rotation.z) * blend;
+      agent.rightArm.rotation.z += (armSpread - agent.rightArm.rotation.z) * blend;
+
+      // Body bob/sway/lean matched to what the robot is doing.
+      if (pose === "celebrate") {
+        agent.robot.position.y = Math.abs(Math.sin(elapsed * 9 + agent.phase)) * 0.15;
+      } else if (agent.currentSpeed > 0.12) {
+        agent.robot.position.y = Math.abs(Math.sin(agent.walkCycle)) * 0.04 * speedRatio;
+      } else {
+        agent.robot.position.y = Math.sin(elapsed * 2 + agent.phase) * 0.01;
+      }
+      agent.robot.rotation.z = pose === "walk"
+        ? Math.sin(agent.walkCycle) * 0.03 * speedRatio
+        : Math.sin(t * 1.6) * 0.012;
+      agent.robot.rotation.x += ((pose === "walk" ? 0.05 * speedRatio : 0) - agent.robot.rotation.x) * blend;
+
+      agent.carriedCore.visible = agent.carrying > 0;
+      if (agent.carriedCore.visible) {
+        agent.carriedCore.rotation.y += dt * 2.4;
+        agent.carriedCore.position.y = 0.92 + Math.sin(t * 2.2) * 0.02;
+        agent.carriedCore.scale.setScalar(1.6 + (agent.carrying - 1) * 0.55);
+      }
       agent.chestCore.scale.setScalar(busy ? 1 + pulse * 0.22 : 1);
 
       if (agent.accessoryTip) {
@@ -1796,40 +2267,233 @@
       resources.push({ mesh, active: true, respawn: 0 });
     });
 
-    function animateWalk(agent, isMoving, dt) {
-      agent.isMoving = isMoving;
-      if (isMoving) {
-        agent.walkCycle += dt * agent.speed * 4.5;
-        const swing = Math.sin(agent.walkCycle) * 0.55;
-        agent.leftLeg.rotation.x = swing;
-        agent.rightLeg.rotation.x = -swing;
-        agent.leftArm.rotation.x = -swing * 0.8;
-        agent.rightArm.rotation.x = swing * 0.8;
-      } else {
-        agent.leftLeg.rotation.x *= 0.82;
-        agent.rightLeg.rotation.x *= 0.82;
-        agent.leftArm.rotation.x *= 0.82;
-        agent.rightArm.rotation.x *= 0.82;
+    // --- Phase V2 movement controller ------------------------------------
+    // Agents follow A* paths with velocity steering: acceleration and
+    // deceleration easing, turn-while-moving, separation from each other,
+    // and furniture collision sliding as a safety net. Paths are cached
+    // per agent and only recomputed when the target actually changes
+    // (moving targets like patrol points/patients repath on a throttle).
+    function animateWalk(agent, dt) {
+      agent.isMoving = agent.currentSpeed > 0.12;
+      const speedRatio = THREE.MathUtils.clamp(
+        agent.currentSpeed / Math.max(agent.speed, 0.001), 0, 1
+      );
+      if (agent.currentSpeed > 0.05) {
+        // Stride frequency follows actual speed, not the role top speed.
+        agent.walkCycle += dt * agent.currentSpeed * 3.6;
       }
+      const swing = Math.sin(agent.walkCycle) * 0.58 * speedRatio;
+      const blend = Math.min(1, dt * 14);
+      agent.leftLeg.rotation.x += (swing - agent.leftLeg.rotation.x) * blend;
+      agent.rightLeg.rotation.x += (-swing - agent.rightLeg.rotation.x) * blend;
+    }
+
+    function angleDifference(from, to) {
+      let difference = to - from;
+      while (difference > Math.PI) difference -= Math.PI * 2;
+      while (difference < -Math.PI) difference += Math.PI * 2;
+      return difference;
+    }
+
+    function faceToward(agent, targetAngle, dt, rate = 3.4) {
+      const difference = angleDifference(agent.heading, targetAngle);
+      const turn = THREE.MathUtils.clamp(difference, -rate * dt, rate * dt);
+      // Ease the last part of the turn so arrivals settle, not snap.
+      agent.heading += Math.abs(difference) < 0.35 ? difference * Math.min(1, dt * 7) : turn;
+      agent.group.rotation.y = agent.heading;
+    }
+
+    function clearPath(agent) {
+      agent.nav.path = [];
+      agent.nav.index = 0;
+      agent.nav.targetX = NaN;
+      agent.nav.targetZ = NaN;
+      agent.stuckTimer = 0;
+    }
+
+    // Push away from neighbours so robots queue/deflect instead of
+    // overlapping or passing through each other. A small tangential
+    // component makes head-on encounters resolve to one side.
+    function separationVelocity(agent, out) {
+      out.x = 0;
+      out.z = 0;
+      const position = agent.group.position;
+      for (const other of agents) {
+        if (other === agent) continue;
+        const dx = position.x - other.group.position.x;
+        const dz = position.z - other.group.position.z;
+        const distance = Math.hypot(dx, dz);
+        const comfort = 0.85;
+        if (distance >= comfort || distance === 0) continue;
+        const strength = (comfort - distance) / comfort;
+        const nx = dx / distance;
+        const nz = dz / distance;
+        const side = agent.id < other.id ? 1 : -1;
+        out.x += (nx + -nz * 0.35 * side) * strength * 1.7;
+        out.z += (nz + nx * 0.35 * side) * strength * 1.7;
+      }
+      return out;
+    }
+
+    const separationScratch = { x: 0, z: 0 };
+
+    function integrateMovement(agent, desiredVelX, desiredVelZ, dt) {
+      // Accelerate toward the desired velocity (vector easing gives
+      // natural arcs through corners instead of direction snaps).
+      const maxDelta = 7 * dt;
+      let dvx = desiredVelX - agent.vel.x;
+      let dvz = desiredVelZ - agent.vel.z;
+      const dvLength = Math.hypot(dvx, dvz);
+      if (dvLength > maxDelta) {
+        dvx = dvx / dvLength * maxDelta;
+        dvz = dvz / dvLength * maxDelta;
+      }
+      agent.vel.x += dvx;
+      agent.vel.z += dvz;
+
+      const position = agent.group.position;
+      const nextX = position.x + agent.vel.x * dt;
+      const nextZ = position.z + agent.vel.z * dt;
+      // Safety net: never end a frame inside furniture. Slide along the
+      // obstacle when possible; the Coordinator's pad spot is exempt.
+      // The margin here is deliberately tighter than the pathfinding
+      // margin so an agent nudged into the comfort zone can walk back
+      // out instead of being trapped by its own collision check.
+      const escaping = NAV.insideObstacle(position.x, position.z, 0.08);
+      if (agent.role === "Coordinator" || escaping || !NAV.insideObstacle(nextX, nextZ, 0.08)) {
+        position.x = nextX;
+        position.z = nextZ;
+      } else if (!NAV.insideObstacle(nextX, position.z, 0.08)) {
+        position.x = nextX;
+        agent.vel.z *= 0.4;
+      } else if (!NAV.insideObstacle(position.x, nextZ, 0.08)) {
+        position.z = nextZ;
+        agent.vel.x *= 0.4;
+      } else {
+        agent.vel.x *= 0.3;
+        agent.vel.z *= 0.3;
+      }
+
+      // Hard separation floor: steering alone can let crossing agents
+      // clip through each other at speed, so resolve any remaining
+      // overlap positionally (the mover yields; stationary agents and
+      // the Coordinator hold their ground).
+      if (agent.role !== "Coordinator") {
+        for (const other of agents) {
+          if (other === agent) continue;
+          const dx = position.x - other.group.position.x;
+          const dz = position.z - other.group.position.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance >= 0.5 || distance === 0) continue;
+          const push = (0.5 - distance) / distance;
+          const pushedX = position.x + dx * push;
+          const pushedZ = position.z + dz * push;
+          if (!NAV.insideObstacle(pushedX, pushedZ, 0.08)) {
+            position.x = pushedX;
+            position.z = pushedZ;
+          }
+        }
+      }
+      position.x = THREE.MathUtils.clamp(position.x, NAV.BOUNDS.minX + 0.2, NAV.BOUNDS.maxX - 0.2);
+      position.z = THREE.MathUtils.clamp(position.z, NAV.BOUNDS.minZ + 0.2, NAV.BOUNDS.maxZ - 0.2);
+
+      agent.currentSpeed = Math.hypot(agent.vel.x, agent.vel.z);
+      if (agent.currentSpeed > 0.15) {
+        faceToward(agent, Math.atan2(agent.vel.x, agent.vel.z), dt);
+      }
+      animateWalk(agent, dt);
+    }
+
+    function stopAgent(agent, dt) {
+      // Substep large simulation steps (speed slider) so fast frames
+      // cannot tunnel through thin partitions or other agents.
+      if (dt > 0.051) {
+        const steps = Math.ceil(dt / 0.05);
+        for (let i = 0; i < steps; i++) stopAgent(agent, dt / steps);
+        return;
+      }
+      separationVelocity(agent, separationScratch);
+      integrateMovement(
+        agent,
+        THREE.MathUtils.clamp(separationScratch.x, -0.7, 0.7),
+        THREE.MathUtils.clamp(separationScratch.z, -0.7, 0.7),
+        dt
+      );
     }
 
     function moveToward(agent, target, dt) {
+      if (dt > 0.051) {
+        const steps = Math.ceil(dt / 0.05);
+        let distance = 0;
+        for (let i = 0; i < steps; i++) distance = moveToward(agent, target, dt / steps);
+        return distance;
+      }
       const position = agent.group.position;
-      const dx = target.x - position.x;
-      const dz = target.z - position.z;
-      const distance = Math.hypot(dx, dz);
-
-      if (distance > 0.08) {
-        const movement = Math.min(distance, agent.speed * dt);
-        position.x += dx / distance * movement;
-        position.z += dz / distance * movement;
-        agent.group.rotation.y = Math.atan2(dx, dz);
-        animateWalk(agent, true, dt);
-      } else {
-        animateWalk(agent, false, dt);
+      const nav = agent.nav;
+      nav.repath -= dt;
+      const targetMoved = Math.hypot(target.x - nav.targetX, target.z - nav.targetZ);
+      if (!nav.path.length || targetMoved > 0.9 || (targetMoved > 0.35 && nav.repath <= 0)) {
+        nav.path = NAV.findPath(position, target);
+        nav.index = 0;
+        nav.targetX = target.x;
+        nav.targetZ = target.z;
+        nav.repath = 0.6;
       }
 
-      return distance;
+      while (nav.index < nav.path.length - 1
+        && Math.hypot(nav.path[nav.index].x - position.x, nav.path[nav.index].z - position.z) < 0.32) {
+        nav.index++;
+      }
+      const waypoint = nav.path[nav.index] || target;
+      let remaining = Math.hypot(waypoint.x - position.x, waypoint.z - position.z);
+      for (let i = nav.index; i < nav.path.length - 1; i++) {
+        remaining += Math.hypot(
+          nav.path[i + 1].x - nav.path[i].x,
+          nav.path[i + 1].z - nav.path[i].z
+        );
+      }
+
+      const dx = waypoint.x - position.x;
+      const dz = waypoint.z - position.z;
+      const waypointDistance = Math.hypot(dx, dz);
+      let desiredVelX = 0;
+      let desiredVelZ = 0;
+      if (waypointDistance > 0.04 && remaining > 0.06) {
+        // Ease out on final approach; slow down for sharp turns so the
+        // robot turns while moving instead of snapping around.
+        const approach = THREE.MathUtils.clamp(remaining / 1.15, 0, 1);
+        let desiredSpeed = agent.speed * (0.16 + 0.84 * approach);
+        const desiredHeading = Math.atan2(dx, dz);
+        const turn = Math.abs(angleDifference(agent.heading, desiredHeading));
+        desiredSpeed *= 0.35 + 0.65 * Math.max(0, Math.cos(turn));
+        desiredVelX = dx / waypointDistance * desiredSpeed;
+        desiredVelZ = dz / waypointDistance * desiredSpeed;
+      }
+
+      separationVelocity(agent, separationScratch);
+      integrateMovement(
+        agent,
+        desiredVelX + separationScratch.x,
+        desiredVelZ + separationScratch.z,
+        dt
+      );
+
+      // Deadlock escape: if we want to move but barely are, repath and
+      // sidestep. Separation normally prevents this; this is the net.
+      if (remaining > 0.5 && agent.currentSpeed < 0.14) {
+        agent.stuckTimer += dt;
+        if (agent.stuckTimer > 1.4) {
+          agent.stuckTimer = 0;
+          clearPath(agent);
+          const side = agent.id % 2 === 0 ? 1 : -1;
+          agent.vel.x += Math.cos(agent.heading) * 0.9 * side;
+          agent.vel.z += -Math.sin(agent.heading) * 0.9 * side;
+        }
+      } else {
+        agent.stuckTimer = 0;
+      }
+
+      return Math.hypot(target.x - position.x, target.z - position.z);
     }
 
     function nearestResource(position) {
@@ -1916,6 +2580,9 @@
       releaseClaimedSite(agent);
       agent.target = null;
       agent.resource = null;
+      // Head to this agent's home desk (queueing beside it if shared).
+      refreshWorkPoint(agent);
+      clearPath(agent);
       setBubble(agent, "💭 Thinking…");
       addActivity(`${agent.name} started: “${truncate(task.prompt)}”`);
       renderTaskBoard();
@@ -1943,6 +2610,8 @@
       agent.currentUserTask = null;
       agent.workTimer = 0;
       agent.doneFlash = 2.4;
+      agent.celebrateTimer = 1.3;
+      clearPath(agent);
       agent.state = "Task complete — returning to duties";
       setBubble(agent, "✅ Done");
       agent.bubbleTimer = 3;
@@ -1971,7 +2640,9 @@
         return true;
       }
 
-      animateWalk(agent, false, dt);
+      stopAgent(agent, dt);
+      if (agent.role !== "Coordinator") faceToward(agent, agent.deskFacing, dt, 2.6);
+      agent.poseHint = agent.role === "Coordinator" ? "talk" : "type";
       agent.workTimer -= dt;
       const thinking = agent.workTimer > agent.workDuration * 0.62;
       agent.state = thinking
@@ -1984,6 +2655,7 @@
     }
 
     function updateAgent(agent, dt) {
+      agent.poseHint = "idle";
       // Assigned tasks take priority; afterwards the agent automatically
       // returns to its previous / role-default background behaviour.
       if (updateUserTask(agent, dt)) return;
@@ -2000,13 +2672,31 @@
       if (activeTask !== "build") releaseClaimedSite(agent);
 
       if (activeTask === "coordinate") {
-        animateWalk(agent, false, dt);
+        stopAgent(agent, dt);
+        agent.poseHint = "talk";
+        // Slowly turn to face whoever is nearest, like overseeing them.
+        let nearest = null;
+        let nearestDistance = Infinity;
+        for (const other of agents) {
+          if (other === agent) continue;
+          const distance = distanceXZ(position, other.group.position);
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearest = other;
+          }
+        }
+        if (nearest) {
+          faceToward(agent, Math.atan2(
+            nearest.group.position.x - position.x,
+            nearest.group.position.z - position.z
+          ), dt, 0.8);
+        }
         agent.state = `Coordinating ${agents.length - 1} staff agents`;
         return;
       }
 
       if (activeTask === "hold") {
-        animateWalk(agent, false, dt);
+        stopAgent(agent, dt);
         agent.state = "Holding position (standby)";
         return;
       }
@@ -2021,6 +2711,7 @@
       }
 
       if (activeTask === "gather") {
+        if (agent.carrying > 0) agent.poseHint = "carry";
         if (agent.carrying >= 2) {
           const distance = moveToward(agent, basePosition, dt);
           agent.state = `Syncing ${agent.carrying} data cores to HQ`;
@@ -2066,10 +2757,17 @@
           moveToward(agent, agent.target, dt);
           agent.state = "Auditing deployed AI modules";
         } else {
-          const distance = moveToward(agent, agent.targetSite.pos, dt);
+          const distance = distanceXZ(position, agent.targetSite.pos);
           if (distance >= 1) {
+            moveToward(agent, agent.targetSite.pos, dt);
             agent.state = "Heading to deployment pad";
           } else if (materials < 4) {
+            stopAgent(agent, dt);
+            faceToward(agent, Math.atan2(
+              agent.targetSite.pos.x - position.x,
+              agent.targetSite.pos.z - position.z
+            ), dt, 2.6);
+            agent.poseHint = "build";
             agent.state = `At pad • needs ${4 - materials} more cores`;
           } else if (agent.cooldown === 0) {
             agent.targetSite.built = true;
@@ -2077,8 +2775,12 @@
             addBuilding(agent.targetSite.pos);
             agent.targetSite = null;
             agent.cooldown = 3;
+            agent.celebrateTimer = 0.9;
+            clearPath(agent);
             agent.state = "AI module deployed";
           } else {
+            stopAgent(agent, dt);
+            agent.poseHint = "build";
             agent.state = "Configuring module";
           }
         }
@@ -2087,7 +2789,8 @@
 
       if (activeTask === "patrol") {
         const angle = elapsed * 0.28 + agent.phase;
-        moveToward(agent, new THREE.Vector3(Math.cos(angle) * 6.2, 0, Math.sin(angle) * 6.2), dt);
+        agent.patrolTarget.set(Math.cos(angle) * 6.2, 0, Math.sin(angle) * 6.2);
+        moveToward(agent, agent.patrolTarget, dt);
         agent.state = "Patrolling HQ floor";
         return;
       }
@@ -2096,8 +2799,15 @@
         const patients = agents.filter(other => other !== agent && other.role !== "Coordinator");
         const patient = patients[agent.patientIndex % patients.length];
         if (patient) {
-          const distance = moveToward(agent, patient.group.position, dt);
-          if (distance < 1.6) {
+          const distance = distanceXZ(position, patient.group.position);
+          // Hysteresis so the check-in does not flicker at the boundary.
+          if (distance < (agent.diagnoseTimer > 0 ? 1.9 : 1.6)) {
+            stopAgent(agent, dt);
+            faceToward(agent, Math.atan2(
+              patient.group.position.x - position.x,
+              patient.group.position.z - position.z
+            ), dt, 2.6);
+            agent.poseHint = "talk";
             agent.diagnoseTimer += dt;
             agent.state = `Checking in on ${patient.name}`;
             if (agent.diagnoseTimer >= 2.2) {
@@ -2105,10 +2815,11 @@
               agent.patientIndex = (agent.patientIndex + 1) % patients.length;
             }
           } else {
+            moveToward(agent, patient.group.position, dt);
             agent.state = `Walking to ${patient.name}`;
           }
         } else {
-          animateWalk(agent, false, dt);
+          stopAgent(agent, dt);
           agent.state = "No staff agents to inspect";
         }
       }
@@ -2377,6 +3088,7 @@
         releaseClaimedSite(agent);
         agent.target = null;
         agent.resource = null;
+        clearPath(agent);
       }
 
       agent.model = editModelEl.value.trim().slice(0, 60) || DEFAULT_MODEL;
@@ -2398,6 +3110,7 @@
       selectedAgent.task = event.target.value;
       selectedAgent.target = null;
       selectedAgent.resource = null;
+      clearPath(selectedAgent);
       saveState();
       updateUI();
     });
