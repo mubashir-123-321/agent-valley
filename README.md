@@ -1,9 +1,10 @@
 # Agent Valley
 
-An interactive 3D multi-agent office built with **Three.js** in a single self-contained HTML file. Watch a small team of specialised agents work in a modern HQ — collecting data cores, deploying AI modules, patrolling, running diagnostics — then click any agent, give it a task of your own, and watch it head to a desk and report back.
+An interactive 3D multi-agent office built with **Three.js** in a single self-contained HTML file. Watch a small team of futuristic robot agents work in a modern HQ — collecting data cores, deploying AI modules, patrolling, running diagnostics — then click any agent, give it a task of your own, and watch it head to a desk and report back.
 
 ## What It Does
 
+- **Futuristic robot agents (Phase V1):** Rounded white robots with dark visors, glowing LED eyes that blink and change colour by status (thinking / working / done), role accessories you can recognise at a glance (Scout antenna, Harvester backpack, Builder helmet + tool, Guard shield, Medic cross, Coordinator halo), status rings, and cleaner nameplates with a status dot.
 - **Autonomous agent roles:**
   - **Scouts:** Explore and inspect zones around the office.
   - **Harvesters:** Collect glowing data cores and sync them back to HQ. Cores recharge after a short cooldown.
@@ -39,4 +40,5 @@ Note: the Three.js library is loaded from a CDN, so an internet connection is ne
 ## Roadmap
 
 - **Phase 2 — Real AI:** a small backend/proxy holding API keys (never in the frontend), an OpenAI-compatible adapter so agents can use different providers or a local model, and streaming responses.
+- **Visual phases V2–V4:** smoother animation and pathfinding around furniture, holographic environment/information overlays, and camera/interaction polish.
 - **Phase 3 — Orchestration:** the Coordinator breaking a big goal into subtasks, delegating to the team, and combining results; tools (web search first) with user approval.
