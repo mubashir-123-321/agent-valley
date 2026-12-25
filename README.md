@@ -6,6 +6,7 @@ An interactive 3D multi-agent office built with **Three.js** in a single self-co
 
 - **Futuristic robot agents (Phase V1):** Rounded white robots with dark visors, glowing LED eyes that blink and change colour by status (thinking / working / done), role accessories you can recognise at a glance (Scout antenna, Harvester backpack, Builder helmet + tool, Guard shield, Medic cross, Coordinator halo), status rings, and cleaner nameplates with a status dot.
 - **Smooth animation + smart movement (Phase V2):** Agents pathfind around desks, server racks, glass partitions, and lounge furniture (A* navigation grid with line-of-sight smoothing) instead of walking through them. Movement eases in and out, turns while moving, and agents deflect around each other instead of overlapping. Idle robots sway, scan, and glance at teammates; working robots type at their home desk, Harvesters carry data cores in both hands, Builders hammer at deployment pads, Medics gesture while checking in, and everyone celebrates when a task finishes. Each agent claims a home desk for assigned tasks, queueing beside it if the desk is shared.
+- **Futuristic environment + information layer (Phase V3):** Pulsing floor light strips line the walkways, and selecting an agent draws a glowing guide trail along its current path to a destination ring. Data particles stream between working agents, the central HQ hologram, and the server room (more particles as more agents get busy). The hologram above the HQ core shows live busy/active/queue/done counts, desk and wall monitors display animated charts with the current task, and working robots carry a progress bar overhead. The HUD gains a dashboard strip (agents busy, tasks done this session, queue length), toast notifications for finished/cancelled tasks and deployed modules, and a day/night lighting toggle that is remembered between visits.
 - **Autonomous agent roles:**
   - **Scouts:** Explore and inspect zones around the office.
   - **Harvesters:** Collect glowing data cores and sync them back to HQ. Cores recharge after a short cooldown.
@@ -41,5 +42,5 @@ Note: the Three.js library is loaded from a CDN, so an internet connection is ne
 ## Roadmap
 
 - **Phase 2 — Real AI:** a small backend/proxy holding API keys (never in the frontend), an OpenAI-compatible adapter so agents can use different providers or a local model, and streaming responses.
-- **Visual phases V3–V4:** holographic environment/information overlays, and camera/interaction polish.
+- **Visual phase V4:** camera/interaction polish (fly-to agent, follow mode, minimap, quality settings).
 - **Phase 3 — Orchestration:** the Coordinator breaking a big goal into subtasks, delegating to the team, and combining results; tools (web search first) with user approval.
