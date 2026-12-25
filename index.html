@@ -337,12 +337,92 @@
       white-space: pre-wrap;
     }
 
+    /* Phase V4: roster filter/search, minimap, tooltip, help overlay. */
+    #roster-tools { display: grid; gap: 8px; margin-bottom: 8px; }
+    #roster-count { color: #9eb8b3; font-size: 11px; }
+    button[aria-pressed="true"] { background: #38d9ff33; border-color: #38d9ff88; }
+    .controls select { width: auto; }
+
+    #minimap-wrap {
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      z-index: 2;
+      padding: 8px;
+      border: 1px solid #ffffff26;
+      border-radius: 10px;
+      background: #14191ee8;
+      backdrop-filter: blur(10px);
+    }
+
+    #minimap-wrap .panel-title { margin-bottom: 6px; }
+    #minimap { display: block; width: 176px; height: 152px; cursor: pointer; border-radius: 6px; }
+
+    #agent-tooltip {
+      position: fixed;
+      z-index: 4;
+      display: none;
+      max-width: 260px;
+      padding: 7px 10px;
+      border: 1px solid #ffffff2e;
+      border-radius: 8px;
+      background: #14191ef2;
+      color: #e6f4f1;
+      font-size: 12px;
+      line-height: 1.4;
+      pointer-events: none;
+      overflow-wrap: anywhere;
+    }
+
+    #shortcuts-help {
+      position: fixed;
+      inset: 0;
+      z-index: 5;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: #0b0f14aa;
+    }
+
+    #shortcuts-help.open { display: flex; }
+
+    .help-card {
+      width: min(360px, calc(100vw - 32px));
+      max-height: calc(100vh - 32px);
+      overflow: auto;
+      padding: 18px;
+      border: 1px solid #ffffff2e;
+      border-radius: 14px;
+      background: #14191ef5;
+      box-shadow: 0 18px 60px #0008;
+      font-size: 13px;
+      line-height: 1.9;
+    }
+
+    .help-card h2 { margin: 0 0 8px; font-size: 17px; }
+    .help-card kbd {
+      padding: 1px 6px;
+      border: 1px solid #ffffff38;
+      border-bottom-width: 2px;
+      border-radius: 5px;
+      background: #ffffff14;
+      font-family: inherit;
+      font-size: 12px;
+    }
+
     @media (max-width: 640px) {
       #hud { top: 12px; left: 12px; padding: 14px; }
       #hint { display: none; }
       #selected { right: 12px; bottom: 12px; max-height: 58vh; }
       #task-board, #activity-log { max-height: 180px; }
       #toasts { top: 12px; right: 12px; width: min(240px, 52vw); }
+      #minimap-wrap { left: 12px; bottom: 12px; padding: 6px; }
+      #minimap { width: 118px; height: 102px; }
+    }
+
+    @media (max-width: 420px) {
+      /* Very small screens: the minimap would crowd out the scene. */
+      #minimap-wrap { display: none; }
     }
   </style>
 
@@ -361,9 +441,9 @@
     <div id="hud-header">
       <div>
         <h1>Agent Valley HQ</h1>
-        <div class="subtitle">Click any person in 3D or the roster to assign tasks</div>
+        <div class="subtitle">Click any robot in 3D or the roster to fly to it and assign tasks</div>
       </div>
-      <button id="hud-toggle" type="button" aria-expanded="true" aria-controls="hud-body">Hide</button>
+      <button id="hud-toggle" type="button" aria-expanded="true" aria-controls="hud-body" title="Collapse or expand this panel">Hide</button>
     </div>
 
     <div id="hud-body">
@@ -410,16 +490,27 @@
           <option value="diagnose">Task: Run Diagnostics</option>
           <option value="hold">Task: Hold Position</option>
         </select>
-        <button id="add-agent" type="button">+ Add Agent</button>
+        <button id="add-agent" type="button" title="Add an agent with the settings above (A)">+ Add Agent</button>
         <div id="spawn-message" class="message" role="status"></div>
       </div>
 
       <div class="controls">
-        <button id="pause" type="button">Pause</button>
+        <button id="pause" type="button" title="Pause or resume the simulation (Space)">Pause</button>
         <label style="font-size:12px">
-          Speed <input id="speed" type="range" min="0.25" max="3" step="0.25" value="1">
+          Speed <input id="speed" type="range" min="0.25" max="3" step="0.25" value="1" aria-label="Simulation speed">
         </label>
-        <button id="theme-toggle" type="button" aria-pressed="false">🌙 Night</button>
+        <button id="theme-toggle" type="button" aria-pressed="false" title="Toggle day/night lighting">🌙 Night</button>
+        <button id="overview-btn" type="button" title="Fly back to the overview camera (Esc)">⌂ Overview</button>
+        <button id="follow-btn" type="button" aria-pressed="false" title="Keep the camera following the selected agent (F)">◎ Follow</button>
+        <label style="font-size:12px">
+          Quality
+          <select id="quality-select" aria-label="Graphics quality" title="Graphics quality: pixel ratio, shadows, particles">
+            <option value="low">Low</option>
+            <option value="medium" selected>Medium</option>
+            <option value="high">High</option>
+          </select>
+        </label>
+        <button id="help-btn" type="button" title="Keyboard shortcuts (?)">? Shortcuts</button>
       </div>
 
       <div class="panel-section">
@@ -433,13 +524,54 @@
       </div>
 
       <div class="panel-title" style="margin-bottom:6px">Staff Roster</div>
+      <div id="roster-tools">
+        <input id="roster-search" type="text" placeholder="Search by name…" maxlength="40" aria-label="Search roster by name" />
+        <div class="row">
+          <select id="roster-role-filter" aria-label="Filter roster by role">
+            <option value="all">All roles</option>
+            <option value="Scout">Scout</option>
+            <option value="Harvester">Harvester</option>
+            <option value="Builder">Builder</option>
+            <option value="Guard">Guard</option>
+            <option value="Medic">Medic</option>
+            <option value="Coordinator">Coordinator</option>
+          </select>
+          <select id="roster-status-filter" aria-label="Filter roster by status">
+            <option value="all">All statuses</option>
+            <option value="busy">Busy</option>
+            <option value="idle">Idle</option>
+          </select>
+        </div>
+        <div id="roster-count" role="status"></div>
+      </div>
       <div id="roster"></div>
     </div>
   </section>
 
-  <div id="hint">Drag to orbit • Scroll to zoom • Right-drag to pan</div>
+  <div id="hint">Drag to orbit • Scroll to zoom • Click a robot to fly to it • Double-click to follow • Press ? for shortcuts</div>
 
   <div id="toasts" aria-live="polite" aria-label="Notifications"></div>
+
+  <div id="minimap-wrap">
+    <div class="panel-title">HQ Map</div>
+    <canvas id="minimap" width="352" height="304" title="Click to move the camera there" aria-label="Minimap of the office. Click to move the camera."></canvas>
+  </div>
+
+  <div id="agent-tooltip" role="tooltip"></div>
+
+  <div id="shortcuts-help" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+    <div class="help-card">
+      <h2 id="shortcuts-title">Keyboard Shortcuts</h2>
+      <div><kbd>Space</kbd> Pause / resume</div>
+      <div><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> Simulation speed 1x / 2x / 3x</div>
+      <div><kbd>A</kbd> Add an agent</div>
+      <div><kbd>F</kbd> Follow selected agent on/off</div>
+      <div><kbd>Esc</kbd> Back to overview + deselect</div>
+      <div><kbd>?</kbd> or <kbd>H</kbd> This help</div>
+      <div style="margin-top:8px" class="hint-text">Click a robot to fly to it. Double-click to follow it. Dragging or scrolling cancels a camera flight.</div>
+      <button id="help-close" type="button" style="margin-top:12px" title="Close shortcuts help">Close</button>
+    </div>
+  </div>
 
   <div id="selected">
     <div id="selected-header">
@@ -2220,12 +2352,15 @@
       agent.ringDiscMat.color.setHex(statusHex);
 
       const selected = agent === selectedAgent;
-      const ringScale = (selected ? 1.22 : 1) + (busy ? pulse * 0.07 : 0)
+      // Phase V4 hover emphasis: weaker than selection, stronger
+      // than idle, so the robot under the cursor is obvious.
+      const hovered = !selected && agent === hoveredAgent;
+      const ringScale = (selected ? 1.22 : hovered ? 1.12 : 1) + (busy ? pulse * 0.07 : 0)
         + (status === "done" ? pulse * 0.05 : 0);
       agent.ring.scale.set(ringScale, ringScale, 1);
-      agent.ringDiscMat.opacity = selected ? 0.3 : busy ? 0.2 : 0.13;
-      agent.ringMat.opacity = selected ? 1 : 0.78;
-      const labelScale = selected ? 1.14 : 1;
+      agent.ringDiscMat.opacity = selected ? 0.3 : hovered ? 0.24 : busy ? 0.2 : 0.13;
+      agent.ringMat.opacity = selected ? 1 : hovered ? 0.95 : 0.78;
+      const labelScale = selected ? 1.14 : hovered ? 1.07 : 1;
       agent.label.scale.set(1.78 * labelScale, 0.34 * labelScale, 1);
 
       // Blinking: brief eyelid squash every few seconds, offset per agent.
@@ -2637,6 +2772,9 @@
     ];
     let lastBusyAgents = [];
     let activeParticleCount = 36;
+    // Phase V4 quality setting scales the particle target (1 = V3
+    // behaviour). Set by applyQuality() in the UI section below.
+    let particleQualityMult = 1;
 
     function respawnParticle(particle, randomPhase = false) {
       const busy = lastBusyAgents;
@@ -2680,7 +2818,10 @@
 
     function updateDataParticles(step, busyAgents) {
       lastBusyAgents = busyAgents;
-      const target = Math.min(PARTICLE_CAP, 36 + busyAgents.length * 22);
+      const target = Math.min(
+        PARTICLE_CAP,
+        Math.round((36 + busyAgents.length * 22) * particleQualityMult)
+      );
       activeParticleCount += (target - activeParticleCount) * Math.min(1, step * 1.5);
       const active = Math.max(0, Math.min(PARTICLE_CAP, Math.round(activeParticleCount)));
       particleGeometry.setDrawRange(0, active);
@@ -3459,6 +3600,98 @@
     const themeToggleBtn = document.getElementById("theme-toggle");
     let selectedAgent = null;
     let pointerDownPos = { x: 0, y: 0 };
+
+    // --- Phase V4: camera fly-to / follow / hover / minimap state ---
+    const followBtn = document.getElementById("follow-btn");
+    const overviewBtn = document.getElementById("overview-btn");
+    const qualitySelect = document.getElementById("quality-select");
+    const helpBtn = document.getElementById("help-btn");
+    const helpOverlay = document.getElementById("shortcuts-help");
+    const tooltipEl = document.getElementById("agent-tooltip");
+    const minimapCanvas = document.getElementById("minimap");
+    const rosterSearchEl = document.getElementById("roster-search");
+    const rosterRoleFilterEl = document.getElementById("roster-role-filter");
+    const rosterStatusFilterEl = document.getElementById("roster-status-filter");
+    const rosterCountEl = document.getElementById("roster-count");
+    let hoveredAgent = null;
+    let followMode = false;
+    // Eased camera flight; cancelled by any manual orbit/zoom input
+    // so it never fights the user or OrbitControls damping.
+    const cameraAnim = {
+      active: false,
+      t: 0,
+      duration: 0.9,
+      fromPos: new THREE.Vector3(),
+      toPos: new THREE.Vector3(),
+      fromTarget: new THREE.Vector3(),
+      toTarget: new THREE.Vector3()
+    };
+    const OVERVIEW_POS = new THREE.Vector3(24, 23, 25);
+    const OVERVIEW_TARGET = new THREE.Vector3(0, 0.5, 0);
+    const _camOffset = new THREE.Vector3();
+    const _camDelta = new THREE.Vector3();
+
+    function startCameraAnim(toPos, toTarget, duration = 0.9) {
+      cameraAnim.fromPos.copy(camera.position);
+      cameraAnim.fromTarget.copy(controls.target);
+      cameraAnim.toPos.copy(toPos);
+      cameraAnim.toTarget.copy(toTarget);
+      cameraAnim.t = 0;
+      cameraAnim.duration = duration;
+      cameraAnim.active = true;
+    }
+
+    function flyToAgent(agent) {
+      if (!agent) return;
+      const target = _camDelta.set(
+        agent.group.position.x, 1.0, agent.group.position.z
+      ).clone();
+      // Keep the current viewing direction, just move closer and
+      // frame the robot; enforce a minimum height so we never end
+      // up at floor level looking through furniture.
+      _camOffset.copy(camera.position).sub(controls.target);
+      _camOffset.setLength(10.5);
+      if (_camOffset.y < 5.5) _camOffset.y = 5.5;
+      startCameraAnim(target.clone().add(_camOffset), target);
+    }
+
+    function goOverview() {
+      setFollowMode(false);
+      startCameraAnim(OVERVIEW_POS, OVERVIEW_TARGET, 1.0);
+    }
+
+    function setFollowMode(on) {
+      followMode = Boolean(on && selectedAgent);
+      followBtn.setAttribute("aria-pressed", String(followMode));
+      followBtn.textContent = followMode ? "◎ Following" : "◎ Follow";
+      if (followMode) flyToAgent(selectedAgent);
+    }
+
+    // Called every frame with real (unscaled) dt, even while the
+    // simulation is paused, so camera moves always feel responsive.
+    function updateCamera(dt) {
+      if (cameraAnim.active) {
+        cameraAnim.t += dt / cameraAnim.duration;
+        const t = Math.min(1, cameraAnim.t);
+        const eased = t < 0.5
+          ? 4 * t * t * t
+          : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        camera.position.lerpVectors(cameraAnim.fromPos, cameraAnim.toPos, eased);
+        controls.target.lerpVectors(cameraAnim.fromTarget, cameraAnim.toTarget, eased);
+        if (t >= 1) cameraAnim.active = false;
+        return;
+      }
+      if (followMode && selectedAgent) {
+        // Track the robot while preserving the user's orbit offset:
+        // move camera and target by the same smoothed delta.
+        _camDelta.set(
+          selectedAgent.group.position.x, 1.0, selectedAgent.group.position.z
+        ).sub(controls.target);
+        _camDelta.multiplyScalar(Math.min(1, dt * 4));
+        camera.position.add(_camDelta);
+        controls.target.add(_camDelta);
+      }
+    }
     // Roster DOM nodes are built once per membership/selection change;
     // the interval below only updates their text, so scrolling/clicking
     // the roster is never interrupted by a rebuild.
@@ -3488,10 +3721,37 @@
       }, 4500);
     }
 
+    // Phase V4 roster filter/search. Busy = on (or queued for) a
+    // user task, matching the dashboard definition.
+    function agentIsBusy(agent) {
+      return Boolean(agent.currentUserTask) || agent.taskQueue.length > 0;
+    }
+
+    function rosterMatches(agent) {
+      const query = rosterSearchEl.value.trim().toLowerCase();
+      if (query && !agent.name.toLowerCase().includes(query)) return false;
+      const role = rosterRoleFilterEl.value;
+      if (role !== "all" && agent.role !== role) return false;
+      const status = rosterStatusFilterEl.value;
+      if (status === "busy" && !agentIsBusy(agent)) return false;
+      if (status === "idle" && agentIsBusy(agent)) return false;
+      return true;
+    }
+
+    let lastRosterSignature = "";
+
     function renderRoster() {
       rosterEl.replaceChildren();
       rosterStateEls.clear();
-      for (const agent of agents) {
+      const visible = agents.filter(rosterMatches);
+      lastRosterSignature = visible.map(a => a.id).join(",");
+      rosterCountEl.textContent = visible.length === agents.length
+        ? `${agents.length} agents`
+        : `Showing ${visible.length} of ${agents.length} agents`;
+      if (!visible.length) {
+        rosterEl.append(el("div", "empty-note", "No agents match the filter."));
+      }
+      for (const agent of visible) {
         const row = el("button", `agent${agent === selectedAgent ? " active" : ""}`);
         row.type = "button";
         row.dataset.id = String(agent.id);
@@ -3576,8 +3836,9 @@
       selectedLatestEl.style.display = latest ? "block" : "none";
     }
 
-    function selectAgent(agent) {
+    function selectAgent(agent, options = {}) {
       selectedAgent = agent;
+      if (!agent && followMode) setFollowMode(false);
       if (agent) {
         selectedPanel.style.display = "block";
         selectedTitle.textContent = `${agent.name} — ${agent.role}`;
@@ -3604,6 +3865,10 @@
       renderRoster();
       updateSelectedTaskInfo();
       updateUI();
+      // Phase V4: selecting flies the camera to the robot, whether
+      // the click came from the 3D scene or the roster. Callers can
+      // opt out with { fly: false } (e.g. Esc overview).
+      if (agent && options.fly !== false) flyToAgent(agent);
     }
 
     // Hologram/monitor canvases redraw at most twice a second, and
@@ -3612,6 +3877,8 @@
     // the simulation is running).
     let lastCanvasDraw = 0;
     let lastHoloKey = "";
+    // Phase V4 quality setting stretches/shrinks this interval.
+    let canvasDrawInterval = 500;
 
     function updateUI() {
       document.getElementById("stat-materials").textContent = String(materials);
@@ -3627,7 +3894,7 @@
       if (dashQueueEl.textContent !== queueText) dashQueueEl.textContent = queueText;
 
       const now = performance.now();
-      if (now - lastCanvasDraw >= 500) {
+      if (now - lastCanvasDraw >= canvasDrawInterval) {
         lastCanvasDraw = now;
         const holoKey = `${stats.busy}|${stats.total}|${stats.active}|${stats.queue}|${stats.done}`;
         if (holoKey !== lastHoloKey) {
@@ -3642,6 +3909,15 @@
           stateEl.textContent = agent.state;
         }
       }
+      // Phase V4: if a status filter is active, membership can
+      // change as tasks start/finish — re-render only then, so
+      // roster scrolling is otherwise never interrupted. Filtering
+      // never touches the selected agent's panel/editor.
+      if (rosterStatusFilterEl.value !== "all") {
+        const signature = agents.filter(rosterMatches).map(a => a.id).join(",");
+        if (signature !== lastRosterSignature) renderRoster();
+      }
+      drawMinimap();
       if (selectedAgent) {
         selectedStatus.textContent = selectedAgent.state;
         updateSelectedTaskInfo();
@@ -3820,30 +4096,296 @@
 
     document.getElementById("close-selected").addEventListener("click", () => selectAgent(null));
 
-    renderer.domElement.addEventListener("pointerdown", event => {
-      pointerDownPos = { x: event.clientX, y: event.clientY };
-    });
-
-    renderer.domElement.addEventListener("pointerup", event => {
-      if (Math.hypot(event.clientX - pointerDownPos.x, event.clientY - pointerDownPos.y) > 6) return;
-      pointer.x = event.clientX / innerWidth * 2 - 1;
-      pointer.y = -(event.clientY / innerHeight) * 2 + 1;
+    function pickAgent(clientX, clientY) {
+      pointer.x = clientX / innerWidth * 2 - 1;
+      pointer.y = -(clientY / innerHeight) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(agents.map(a => a.group), true);
-      selectAgent(hits.find(hit => hit.object.userData.agent)?.object.userData.agent || null);
+      return hits.find(hit => hit.object.userData.agent)?.object.userData.agent || null;
+    }
+
+    renderer.domElement.addEventListener("pointerdown", event => {
+      pointerDownPos = { x: event.clientX, y: event.clientY };
+      // Manual camera input cancels any flight in progress.
+      cameraAnim.active = false;
+      hideTooltip();
     });
+
+    renderer.domElement.addEventListener("wheel", () => {
+      cameraAnim.active = false;
+    }, { passive: true });
+
+    renderer.domElement.addEventListener("pointerup", event => {
+      // Click-vs-orbit-drag disambiguation: only a near-stationary
+      // press counts as a selection click (tap works the same).
+      if (Math.hypot(event.clientX - pointerDownPos.x, event.clientY - pointerDownPos.y) > 6) return;
+      selectAgent(pickAgent(event.clientX, event.clientY));
+    });
+
+    // Phase V4: double-click focuses and follows the robot.
+    renderer.domElement.addEventListener("dblclick", event => {
+      const agent = pickAgent(event.clientX, event.clientY);
+      if (!agent) return;
+      selectAgent(agent);
+      setFollowMode(true);
+    });
+
+    // Phase V4 hover highlight + tooltip (mouse/pen only, throttled
+    // raycast, hidden while dragging or on touch).
+    let lastHoverCheck = 0;
+    function hideTooltip() {
+      tooltipEl.style.display = "none";
+      if (hoveredAgent) {
+        const previous = hoveredAgent;
+        hoveredAgent = null;
+        updateRobotVisual(previous, 0);
+        renderer.domElement.style.cursor = "";
+      }
+    }
+
+    renderer.domElement.addEventListener("pointermove", event => {
+      if (event.pointerType === "touch" || event.buttons !== 0) {
+        hideTooltip();
+        return;
+      }
+      const now = performance.now();
+      if (now - lastHoverCheck < 50) return;
+      lastHoverCheck = now;
+      const agent = pickAgent(event.clientX, event.clientY);
+      if (agent !== hoveredAgent) {
+        const previous = hoveredAgent;
+        hoveredAgent = agent;
+        if (previous) updateRobotVisual(previous, 0);
+        if (agent) updateRobotVisual(agent, 0);
+        renderer.domElement.style.cursor = agent ? "pointer" : "";
+      }
+      if (agent) {
+        tooltipEl.textContent = `${agent.name} · ${agent.role} — ${agent.state}`;
+        tooltipEl.style.display = "block";
+        const x = Math.min(event.clientX + 14, innerWidth - 270);
+        const y = Math.min(event.clientY + 16, innerHeight - 70);
+        tooltipEl.style.left = `${Math.max(8, x)}px`;
+        tooltipEl.style.top = `${Math.max(8, y)}px`;
+      } else {
+        tooltipEl.style.display = "none";
+      }
+    });
+
+    renderer.domElement.addEventListener("pointerleave", hideTooltip);
+
+    // Phase V4 minimap: room zones + role-coloured dots. World
+    // bounds match the office slab (x -14.4..14.4, z -12.4..12.4);
+    // back rooms render at the top. Redrawn from updateUI (4x/s).
+    const MAP_BOUNDS = { minX: -14.4, maxX: 14.4, minZ: -12.4, maxZ: 12.4 };
+    const MAP_ZONES = [
+      { label: "Conference", x1: -14, x2: -6, z1: -12.2, z2: -5, color: "#7c3aed33" },
+      { label: "Server", x1: 4.5, x2: 14, z1: -12.2, z2: -5.5, color: "#2563eb33" },
+      { label: "Lounge", x1: -13, x2: -6, z1: 2.5, z2: 9, color: "#05966933" }
+    ];
+
+    function mapPoint(x, z, width, height) {
+      return [
+        (x - MAP_BOUNDS.minX) / (MAP_BOUNDS.maxX - MAP_BOUNDS.minX) * width,
+        (z - MAP_BOUNDS.minZ) / (MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ) * height
+      ];
+    }
+
+    function drawMinimap() {
+      if (!minimapCanvas || minimapCanvas.offsetParent === null) return;
+      const ctx = minimapCanvas.getContext("2d");
+      const width = minimapCanvas.width;
+      const height = minimapCanvas.height;
+      ctx.fillStyle = "#0d151d";
+      ctx.fillRect(0, 0, width, height);
+      ctx.font = "600 19px system-ui";
+      ctx.textAlign = "center";
+      for (const zone of MAP_ZONES) {
+        const [x1, y1] = mapPoint(zone.x1, zone.z1, width, height);
+        const [x2, y2] = mapPoint(zone.x2, zone.z2, width, height);
+        ctx.fillStyle = zone.color;
+        ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillText(zone.label, (x1 + x2) / 2, y1 + 24);
+      }
+      // HQ core at the centre.
+      const [coreX, coreY] = mapPoint(0, 0, width, height);
+      ctx.beginPath();
+      ctx.arc(coreX, coreY, 26, 0, Math.PI * 2);
+      ctx.fillStyle = "#38d9ff26";
+      ctx.fill();
+      ctx.strokeStyle = "#38d9ff88";
+      ctx.stroke();
+      ctx.fillStyle = "#a5f3fc";
+      ctx.fillText("HQ", coreX, coreY + 6);
+      // Camera target crosshair.
+      const [camX, camY] = mapPoint(controls.target.x, controls.target.z, width, height);
+      ctx.strokeStyle = "#ffffffaa";
+      ctx.beginPath();
+      ctx.moveTo(camX - 10, camY); ctx.lineTo(camX + 10, camY);
+      ctx.moveTo(camX, camY - 10); ctx.lineTo(camX, camY + 10);
+      ctx.stroke();
+      for (const agent of agents) {
+        const [x, y] = mapPoint(agent.group.position.x, agent.group.position.z, width, height);
+        ctx.beginPath();
+        ctx.arc(x, y, agent === selectedAgent ? 9 : 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = `#${agentVisualColor(agent).toString(16).padStart(6, "0")}`;
+        ctx.fill();
+        if (agent === selectedAgent) {
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = "#ffffff";
+          ctx.stroke();
+        }
+      }
+    }
+
+    minimapCanvas.addEventListener("click", event => {
+      const rect = minimapCanvas.getBoundingClientRect();
+      const fracX = (event.clientX - rect.left) / rect.width;
+      const fracY = (event.clientY - rect.top) / rect.height;
+      const worldX = MAP_BOUNDS.minX + fracX * (MAP_BOUNDS.maxX - MAP_BOUNDS.minX);
+      const worldZ = MAP_BOUNDS.minZ + fracY * (MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ);
+      setFollowMode(false);
+      const toTarget = new THREE.Vector3(worldX, 0.5, worldZ);
+      const toPos = camera.position.clone().add(toTarget).sub(controls.target);
+      startCameraAnim(toPos, toTarget);
+    });
+
+    // Phase V4 quality settings. Medium matches the pre-V4
+    // behaviour exactly; Low trades glow/shadows for FPS on weak
+    // laptops; High adds particles and faster live screens. No
+    // bloom/post-processing — the emissive look already reads well
+    // and a composer would risk performance for little gain.
+    const QUALITY_KEY = "agent-valley-v4-quality";
+    const QUALITY_SETTINGS = {
+      low: { pixelRatio: 1, shadows: false, shadowSize: 1024, particleMult: 0.35, canvasMs: 1000 },
+      medium: { pixelRatio: 2, shadows: true, shadowSize: 2048, particleMult: 1, canvasMs: 500 },
+      high: { pixelRatio: 2, shadows: true, shadowSize: 2048, particleMult: 1.5, canvasMs: 250 }
+    };
+
+    function applyQuality(level) {
+      const settings = QUALITY_SETTINGS[level] || QUALITY_SETTINGS.medium;
+      renderer.setPixelRatio(Math.min(devicePixelRatio, settings.pixelRatio));
+      if (renderer.shadowMap.enabled !== settings.shadows) {
+        renderer.shadowMap.enabled = settings.shadows;
+        sun.castShadow = settings.shadows;
+        // Toggling shadow maps needs materials to recompile.
+        scene.traverse(object => {
+          const materials = Array.isArray(object.material)
+            ? object.material
+            : object.material ? [object.material] : [];
+          materials.forEach(material => { material.needsUpdate = true; });
+        });
+      }
+      if (sun.shadow.mapSize.x !== settings.shadowSize) {
+        sun.shadow.mapSize.set(settings.shadowSize, settings.shadowSize);
+        if (sun.shadow.map) {
+          sun.shadow.map.dispose();
+          sun.shadow.map = null;
+        }
+      }
+      particleQualityMult = settings.particleMult;
+      canvasDrawInterval = settings.canvasMs;
+    }
+
+    let qualityLevel = "medium";
+    try {
+      const saved = localStorage.getItem(QUALITY_KEY);
+      if (QUALITY_SETTINGS[saved]) qualityLevel = saved;
+    } catch {
+      qualityLevel = "medium";
+    }
+    qualitySelect.value = qualityLevel;
+    applyQuality(qualityLevel);
+
+    qualitySelect.addEventListener("change", () => {
+      qualityLevel = qualitySelect.value;
+      try {
+        localStorage.setItem(QUALITY_KEY, qualityLevel);
+      } catch {
+        // Quality still applies for this session without persistence.
+      }
+      applyQuality(qualityLevel);
+    });
+
+    followBtn.addEventListener("click", () => {
+      if (!selectedAgent) {
+        showToast("Select a robot first, then turn on Follow.");
+        return;
+      }
+      setFollowMode(!followMode);
+    });
+
+    overviewBtn.addEventListener("click", goOverview);
+
+    function toggleHelp(force) {
+      const open = force !== undefined
+        ? force
+        : !helpOverlay.classList.contains("open");
+      helpOverlay.classList.toggle("open", open);
+    }
+
+    helpBtn.addEventListener("click", () => toggleHelp());
+    document.getElementById("help-close").addEventListener("click", () => toggleHelp(false));
+    helpOverlay.addEventListener("click", event => {
+      if (event.target === helpOverlay) toggleHelp(false);
+    });
+
+    for (const filterEl of [rosterSearchEl, rosterRoleFilterEl, rosterStatusFilterEl]) {
+      filterEl.addEventListener("input", renderRoster);
+      filterEl.addEventListener("change", renderRoster);
+    }
 
     let paused = false;
     let simulationSpeed = 1;
+    const pauseBtn = document.getElementById("pause");
+    const speedSlider = document.getElementById("speed");
 
-    document.getElementById("pause").onclick = event => {
+    pauseBtn.onclick = () => {
       paused = !paused;
-      event.target.textContent = paused ? "Resume" : "Pause";
+      pauseBtn.textContent = paused ? "Resume" : "Pause";
+      pauseBtn.setAttribute("aria-pressed", String(paused));
     };
 
-    document.getElementById("speed").oninput = event => {
-      simulationSpeed = Number(event.target.value);
+    speedSlider.oninput = () => {
+      simulationSpeed = Number(speedSlider.value);
     };
+
+    // Phase V4 keyboard shortcuts. Ignored while typing in any
+    // field so task prompts, names, and search behave normally.
+    document.addEventListener("keydown", event => {
+      const target = event.target;
+      if (target && (
+        target.tagName === "INPUT"
+        || target.tagName === "TEXTAREA"
+        || target.tagName === "SELECT"
+        || target.isContentEditable
+      )) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = event.key;
+      // Let Space activate a focused button natively instead of
+      // also toggling pause.
+      if (key === " " && target && target.tagName === "BUTTON") return;
+      if (key === " ") {
+        event.preventDefault();
+        pauseBtn.click();
+      } else if (key === "1" || key === "2" || key === "3") {
+        speedSlider.value = key;
+        simulationSpeed = Number(key);
+      } else if (key === "a" || key === "A") {
+        document.getElementById("add-agent").click();
+      } else if (key === "f" || key === "F") {
+        followBtn.click();
+      } else if (key === "Escape") {
+        if (helpOverlay.classList.contains("open")) {
+          toggleHelp(false);
+        } else {
+          selectAgent(null, { fly: false });
+          goOverview();
+        }
+      } else if (key === "?" || key === "h" || key === "H") {
+        toggleHelp();
+      }
+    });
 
     // Phase V3 day/night toggle. Default is the original daytime look;
     // night retunes the existing lights/background and boosts emissive
@@ -3941,6 +4483,9 @@
         updateGuideLine();
       }
 
+      // Phase V4 camera flight/follow uses real dt so it stays
+      // smooth at any simulation speed and while paused.
+      updateCamera(dt);
       controls.update();
       renderer.render(scene, camera);
     });
