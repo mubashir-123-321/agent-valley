@@ -151,7 +151,7 @@
       gap: 8px;
     }
 
-    select, input[type="text"], textarea {
+    select, input[type="text"], input[type="password"], textarea {
       width: 100%;
       padding: 6px 8px;
       border: 1px solid #d8dee9;
@@ -221,7 +221,25 @@
     }
 
     .status-pill.done { background: #d1fae5; color: #047857; }
-    .status-pill.cancelled { background: #ffe4e6; color: #be123c; }
+    .status-pill.cancelled, .status-pill.failed { background: #ffe4e6; color: #be123c; }
+
+    /* Brain v1: real-AI settings. Same light glassy panel family as
+       the rest of the HUD, so it reads fine in day and night mode. */
+    #brain-panel { display: grid; gap: 8px; }
+    #brain-status {
+      padding: 7px 9px;
+      border: 1px solid #2dd4bf40;
+      border-radius: 9px;
+      background: #eefaf7cc;
+      color: #0f766e;
+      font-weight: 650;
+      line-height: 1.45;
+    }
+    #brain-status.mock { border-color: #f59e0b40; background: #fffbebcc; color: #b45309; }
+    .brain-key-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+    .brain-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #brain-save { background: #ccfbf1; border-color: #5eead4; color: #0f766e; font-weight: 700; }
+    #brain-panel a { color: #0f766e; font-weight: 650; }
     .task-prompt { font-weight: 650; }
     .task-result { margin-top: 6px; color: #475569; white-space: pre-wrap; }
     .activity-item { color: #475569; }
@@ -492,6 +510,40 @@
         </div>
       </div>
 
+      <div id="brain-panel" class="panel-section">
+        <div class="panel-title">🧠 AI Brain</div>
+        <div id="brain-status" class="mock" role="status">Mock mode — add a free API key for real answers.</div>
+        <div class="row">
+          <label class="field-label" for="brain-mode">Mode
+            <select id="brain-mode">
+              <option value="mock">Mock (pretend)</option>
+              <option value="real">Real AI</option>
+            </select>
+          </label>
+          <label class="field-label" for="brain-provider">Provider
+            <select id="brain-provider">
+              <option value="gemini">Gemini (free)</option>
+              <option value="groq">Groq</option>
+              <option value="openrouter">OpenRouter</option>
+            </select>
+          </label>
+        </div>
+        <label class="field-label" for="brain-model">Model name
+          <input id="brain-model" type="text" maxlength="120" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field-label" for="brain-key">Your API key</label>
+        <div class="brain-key-row">
+          <input id="brain-key" type="password" maxlength="300" placeholder="Paste your key here" autocomplete="off" spellcheck="false" aria-label="Your API key" />
+          <button id="brain-key-toggle" type="button" aria-pressed="false" title="Show or hide the key while typing">Show</button>
+        </div>
+        <div class="brain-actions">
+          <button id="brain-save" type="button">Save key</button>
+          <button id="brain-clear" type="button" class="danger">Clear key</button>
+        </div>
+        <div id="brain-message" class="message" role="status"></div>
+        <div class="hint-text">🔒 Your key is stored <strong>only in this browser</strong> on this device — never in the code, GitHub, or chat. Don't share it with anyone. No key yet? Get a free Gemini key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>, then paste it above. Free tiers may use prompts to improve the provider's products, so don't send private stuff in tasks.</div>
+      </div>
+
       <div id="spawn-panel">
         <div class="panel-title">Add New Agent</div>
         <div class="row">
@@ -608,7 +660,7 @@
         <textarea id="task-prompt" maxlength="500" placeholder="e.g. Research three ways to grow a small YouTube channel"></textarea>
         <button id="assign-task" type="button">Assign Task</button>
         <div id="task-message" class="message" role="status"></div>
-        <div class="hint-text">Phase 1 uses a mock brain — the agent will work on it and return a clearly labelled mock result. Real AI via API comes next. Ctrl+Enter also assigns.</div>
+        <div id="brain-task-hint" class="hint-text">Mock mode: results are clearly labelled pretend answers. Add a free key in the AI Brain panel for real answers. Ctrl+Enter also assigns.</div>
         <div id="selected-queue" class="hint-text"></div>
         <div id="selected-latest"></div>
       </div>
@@ -630,10 +682,9 @@
         <input id="edit-model" type="text" maxlength="60" list="model-options" />
         <datalist id="model-options">
           <option value="Mock (Phase 1)"></option>
-          <option value="GPT (via API, Phase 2)"></option>
-          <option value="Claude (via API, Phase 2)"></option>
-          <option value="Gemini (via API, Phase 2)"></option>
-          <option value="Ollama local (Phase 2)"></option>
+          <option value="Gemini"></option>
+          <option value="Groq"></option>
+          <option value="OpenRouter"></option>
         </datalist>
         <label class="field-label" for="edit-personality">Personality / system prompt</label>
         <textarea id="edit-personality" maxlength="500"></textarea>
@@ -1291,6 +1342,67 @@
       Coordinator: "Calm coordinator. Break goals into clear tasks and keep everyone unblocked."
     };
 
+    // --- Brain v1: real AI answers -------------------------------------
+    // Personal mode: the user's own API key lives ONLY in this browser's
+    // localStorage under its own key. It is never written into the code,
+    // never persisted with the office save, and never logged. Mock mode
+    // (or Real mode with no key saved) keeps the pretend brain.
+    const BRAIN_STORAGE_KEY = "agent-valley-brain-v1";
+    const BRAIN_PROVIDERS = {
+      gemini: { label: "Gemini", defaultModel: "gemini-2.5-flash-lite" },
+      groq: { label: "Groq", defaultModel: "llama-3.3-70b-versatile" },
+      openrouter: { label: "OpenRouter", defaultModel: "meta-llama/llama-3.3-70b-instruct:free" }
+    };
+    function loadBrainSettings() {
+      const fresh = {
+        mode: "mock",
+        provider: "gemini",
+        models: Object.fromEntries(
+          Object.entries(BRAIN_PROVIDERS).map(([id, cfg]) => [id, cfg.defaultModel])
+        ),
+        keys: { gemini: "", groq: "", openrouter: "" }
+      };
+      try {
+        const data = JSON.parse(localStorage.getItem(BRAIN_STORAGE_KEY) || "null");
+        if (!data || typeof data !== "object") return fresh;
+        if (data.mode === "real" || data.mode === "mock") fresh.mode = data.mode;
+        if (BRAIN_PROVIDERS[data.provider]) fresh.provider = data.provider;
+        for (const id of Object.keys(BRAIN_PROVIDERS)) {
+          if (typeof data.models?.[id] === "string" && data.models[id].trim()) {
+            fresh.models[id] = data.models[id].trim().slice(0, 120);
+          }
+          if (typeof data.keys?.[id] === "string") {
+            fresh.keys[id] = data.keys[id].trim().slice(0, 300);
+          }
+        }
+      } catch {
+        // Corrupt/blocked storage: start in mock mode, never crash.
+      }
+      return fresh;
+    }
+    const brainSettings = loadBrainSettings();
+    function saveBrainSettings() {
+      try {
+        localStorage.setItem(BRAIN_STORAGE_KEY, JSON.stringify(brainSettings));
+      } catch {
+        // Private mode etc.: settings still apply for this session.
+      }
+    }
+    // Snapshot of what a task starting right now would use. The key in
+    // here is memory-only for the request; it is never saved with tasks.
+    function activeBrain() {
+      const provider = brainSettings.provider;
+      const model = brainSettings.models[provider] || BRAIN_PROVIDERS[provider].defaultModel;
+      const key = brainSettings.keys[provider] || "";
+      return {
+        useReal: brainSettings.mode === "real" && Boolean(key),
+        provider,
+        providerLabel: BRAIN_PROVIDERS[provider].label,
+        model,
+        key
+      };
+    }
+
     // User-assigned tasks and the activity feed. These are plain data (no
     // THREE objects) so they can be persisted to localStorage as-is.
     const tasks = [];
@@ -1717,12 +1829,12 @@
       );
       const finishedIds = new Set(
         savedTasks
-          .filter(task => task.status === "done" || task.status === "cancelled")
+          .filter(task => ["done", "cancelled", "failed"].includes(task.status))
           .slice(-100)
       );
       const seenTaskIds = new Set();
       for (const task of savedTasks) {
-        const finished = task.status === "done" || task.status === "cancelled";
+        const finished = ["done", "cancelled", "failed"].includes(task.status);
         if (finished && !finishedIds.has(task)) continue;
         let taskId = Number.isInteger(task.id) ? task.id : nextTaskId++;
         while (seenTaskIds.has(taskId)) taskId = nextTaskId++;
@@ -1733,10 +1845,9 @@
           agentName: typeof task.agentName === "string" ? task.agentName : "Unknown agent",
           prompt: task.prompt.slice(0, 500),
           // A task that was mid-flight on reload is safely re-queued.
-          status: task.status === "done" || task.status === "cancelled"
-            ? task.status
-            : "queued",
-          result: typeof task.result === "string" ? task.result : "",
+          status: finished ? task.status : "queued",
+          result: typeof task.result === "string" ? task.result.slice(0, 12000) : "",
+          brainLabel: typeof task.brainLabel === "string" ? task.brainLabel.slice(0, 160) : "",
           createdAt: typeof task.createdAt === "string" ? task.createdAt : new Date().toISOString(),
           completedAt: typeof task.completedAt === "string" ? task.completedAt : null
         });
@@ -1770,7 +1881,7 @@
           // Persist ALL unfinished tasks plus the last 100 finished;
           // capping the whole list used to silently drop queued work.
           const finishedKeep = new Set(
-            tasks.filter(t => t.status === "done" || t.status === "cancelled").slice(-100)
+            tasks.filter(t => ["done", "cancelled", "failed"].includes(t.status)).slice(-100)
           );
           const payload = JSON.stringify({
             version: 1,
@@ -1797,7 +1908,7 @@
               }
             })),
             tasks: tasks.filter(task =>
-              (task.status !== "done" && task.status !== "cancelled")
+              !["done", "cancelled", "failed"].includes(task.status)
               || finishedKeep.has(task)
             ),
             activity: activity.slice(-50)
@@ -2425,9 +2536,12 @@
         model: typeof options.model === "string" && options.model.trim()
           ? options.model.slice(0, 60)
           : DEFAULT_MODEL,
-        // User-assigned task state (Phase 1 mock brain).
+        // User-assigned task state (mock brain or Brain v1 real AI).
         taskQueue: [],
         currentUserTask: null,
+        brainConfig: null,
+        brainStarted: false,
+        brainAbort: null,
         workTimer: 0,
         workDuration: 0,
         workPoint: new THREE.Vector3(0, 0, 0),
@@ -3653,10 +3767,11 @@
       agent.targetSite = null;
     }
 
-    // --- Phase 1 mock brain -------------------------------------------------
-    // Assigned tasks run through the same lifecycle a real API call will use
-    // in Phase 2 (queued -> thinking -> working -> done + result), but the
-    // "work" is a simulated delay and the result is clearly labelled mock.
+    // --- Assigned tasks: mock brain or Brain v1 real AI -------------------
+    // Same lifecycle either way (queued -> thinking -> working ->
+    // done/failed + result). Mock mode simulates the delay and labels
+    // its result pretend; Real mode calls the chosen provider with the
+    // user's own key once the robot reaches its desk.
     function truncate(text, max = 64) {
       return text.length > max ? `${text.slice(0, max - 1)}…` : text;
     }
@@ -3671,13 +3786,14 @@
         prompt: cleanPrompt,
         status: "queued",
         result: "",
+        brainLabel: "",
         createdAt: new Date().toISOString(),
         completedAt: null
       };
       tasks.push(task);
       // Trim old finished history only; never drop queued/working work.
       while (tasks.length > 100) {
-        const idx = tasks.findIndex(t => t.status === "done" || t.status === "cancelled");
+        const idx = tasks.findIndex(t => ["done", "cancelled", "failed"].includes(t.status));
         if (idx === -1) break;
         tasks.splice(idx, 1);
       }
@@ -3694,8 +3810,19 @@
       task.status = "working";
       task.agentName = agent.name;
       agent.currentUserTask = task;
-      // Longer prompts take a little longer; capped so demos stay snappy.
-      agent.workDuration = Math.min(9, 4 + task.prompt.length / 60);
+      // Snapshot the brain settings for this task, so changing them
+      // mid-flight never swaps the provider under a running robot.
+      agent.brainConfig = activeBrain();
+      agent.brainStarted = false;
+      task.brainLabel = agent.brainConfig.useReal
+        ? `${agent.brainConfig.providerLabel} · ${agent.brainConfig.model}`
+        : "Mock brain";
+      // Mock: longer prompts take a little longer, capped for demos.
+      // Real: a nominal duration just drives the progress bar/eyes
+      // while the API call is in flight (it can finish any time).
+      agent.workDuration = agent.brainConfig.useReal
+        ? 30
+        : Math.min(9, 4 + task.prompt.length / 60);
       agent.workTimer = agent.workDuration;
       agent.bubbleTimer = 0;
       releaseClaimedSite(agent);
@@ -3717,16 +3844,20 @@
         `${agent.name} (${agent.role} · ${agent.model}) received: “${task.prompt}”`,
         `Personality on file: ${truncate(agent.personality, 140)}`,
         `Plan it would follow: 1) break the task into steps, 2) gather what's needed, 3) produce a draft, 4) report back here.`,
-        `Connect a real model via API in Phase 2 and this becomes the agent's actual output.`
+        `Add a free API key in the AI Brain panel (top-left) and this becomes the agent's actual output.`
       ].join("\n");
     }
 
-    function completeUserTask(agent) {
+    function completeUserTask(agent, realAnswer = null) {
       const task = agent.currentUserTask;
       if (!task) return;
       task.status = "done";
       task.agentName = agent.name;
-      task.result = mockResultFor(agent, task);
+      task.result = (realAnswer === null
+        ? mockResultFor(agent, task)
+        : `[Real answer — ${task.brainLabel}]\n\n${realAnswer}`).slice(0, 12000);
+      agent.brainConfig = null;
+      agent.brainStarted = false;
       task.completedAt = new Date().toISOString();
       sessionTasksDone++;
       showToast(`✅ ${agent.name} finished: “${truncate(task.prompt, 60)}”`, "done");
@@ -3741,6 +3872,182 @@
       addActivity(`${agent.name} finished: “${truncate(task.prompt)}”`);
       renderTaskBoard();
       saveState();
+    }
+
+    function failUserTask(agent, friendlyMessage) {
+      const task = agent.currentUserTask;
+      if (!task) return;
+      task.status = "failed";
+      task.agentName = agent.name;
+      task.result = `⚠️ ${friendlyMessage}\n\nAssign the task again when you're ready — nothing was faked.`;
+      task.completedAt = new Date().toISOString();
+      agent.brainConfig = null;
+      agent.brainStarted = false;
+      showToast(`❌ ${agent.name} couldn't finish: “${truncate(task.prompt, 60)}”`, "error");
+      agent.currentUserTask = null;
+      agent.workTimer = 0;
+      clearPath(agent);
+      agent.state = "Task failed — returning to duties";
+      setBubble(agent, "❌ Failed");
+      agent.bubbleTimer = 3;
+      addActivity(`${agent.name} hit a problem: “${truncate(task.prompt)}”`);
+      renderTaskBoard();
+      saveState();
+    }
+
+    function brainSystemPrompt(agent) {
+      return [
+        `You are ${agent.name}, the ${agent.role} robot agent in Agent Valley, a friendly 3D AI office.`,
+        `Your personality: ${agent.personality}`,
+        "Answer the user's task helpfully and clearly, in character but without overdoing it.",
+        "You cannot browse the internet, open files, or run code yet — if the task needs that, say so honestly and do the part you can from knowledge."
+      ].join("\n");
+    }
+
+    // Turn provider/HTTP/network failures into one plain sentence the
+    // user can act on. Provider detail is truncated and the key is
+    // scrubbed out, so an error can never echo the secret back.
+    function friendlyBrainError(error, brain) {
+      const scrub = text => brain.key
+        ? String(text).split(brain.key).join("[key hidden]")
+        : String(text);
+      if (error?.name === "BrainTimeout") {
+        return `${brain.providerLabel} took too long to answer (over 60 seconds). Check your connection and try again.`;
+      }
+      const status = error?.httpStatus;
+      if (status === 401 || status === 403) {
+        return `${brain.providerLabel} rejected the API key. Check the key in the AI Brain panel (no extra spaces) or make a fresh free key.`;
+      }
+      if (status === 429) {
+        return `${brain.providerLabel} rate limit hit — the free tier only allows so many requests. Wait a bit (limits reset daily) and try again.`;
+      }
+      if (status === 404) {
+        return `${brain.providerLabel} doesn't know the model “${brain.model}”. Check the model name in the AI Brain panel.`;
+      }
+      if (status === 400) {
+        return `${brain.providerLabel} refused the request — the model name “${brain.model}” may be wrong for this provider. Check it in the AI Brain panel.`;
+      }
+      if (status >= 500) {
+        return `${brain.providerLabel} is having server trouble right now. Try again in a few minutes.`;
+      }
+      if (status) {
+        const detail = error.detail ? ` (${truncate(scrub(error.detail), 140)})` : "";
+        return `${brain.providerLabel} returned an error${detail}. Try again, or check the key and model name.`;
+      }
+      if (error?.name === "BrainEmpty") {
+        return `${brain.providerLabel} sent back an empty answer (a safety filter may have blocked it). Try rewording the task.`;
+      }
+      return `Couldn't reach ${brain.providerLabel} — check your internet connection and try again.`;
+    }
+
+    async function callBrainProvider(agent, task, brain, signal) {
+      const system = brainSystemPrompt(agent);
+      let url;
+      let options;
+      if (brain.provider === "gemini") {
+        // Key travels in a header, never in the URL.
+        url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(brain.model)}:generateContent`;
+        options = {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json", "x-goog-api-key": brain.key },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: system }] },
+            contents: [{ role: "user", parts: [{ text: task.prompt }] }],
+            generationConfig: { temperature: 0.7, maxOutputTokens: 2048 }
+          })
+        };
+      } else {
+        url = brain.provider === "groq"
+          ? "https://api.groq.com/openai/v1/chat/completions"
+          : "https://openrouter.ai/api/v1/chat/completions";
+        options = {
+          method: "POST",
+          signal,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${brain.key}`,
+            ...(brain.provider === "openrouter" ? { "X-Title": "Agent Valley" } : {})
+          },
+          body: JSON.stringify({
+            model: brain.model,
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: task.prompt }
+            ],
+            temperature: 0.7,
+            max_tokens: 2048
+          })
+        };
+      }
+      const response = await fetch(url, options);
+      if (!response.ok) {
+        let detail = "";
+        try {
+          const data = await response.json();
+          detail = data?.error?.message || data?.error || "";
+        } catch {
+          // Non-JSON error body: the status alone is enough.
+        }
+        const error = new Error(`HTTP ${response.status}`);
+        error.httpStatus = response.status;
+        error.detail = typeof detail === "string" ? detail : "";
+        throw error;
+      }
+      const data = await response.json();
+      let text = "";
+      if (brain.provider === "gemini") {
+        const parts = data?.candidates?.[0]?.content?.parts;
+        if (Array.isArray(parts)) {
+          text = parts.map(part => (typeof part?.text === "string" ? part.text : "")).join("");
+        }
+      } else {
+        const content = data?.choices?.[0]?.message?.content;
+        text = typeof content === "string"
+          ? content
+          : Array.isArray(content)
+            ? content.map(part => (typeof part?.text === "string" ? part.text : "")).join("")
+            : "";
+      }
+      text = text.trim();
+      if (!text) {
+        const error = new Error("Empty response");
+        error.name = "BrainEmpty";
+        throw error;
+      }
+      return text;
+    }
+
+    // Fire the real API call (once, when the robot reaches its desk).
+    // The result is applied only if this exact task is still the
+    // agent's current one — removing the agent mid-call aborts the
+    // request and its late answer is dropped, never written anywhere.
+    function launchBrainRequest(agent, task) {
+      const brain = agent.brainConfig;
+      agent.brainStarted = true;
+      const controller = new AbortController();
+      agent.brainAbort = controller;
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 60000);
+      callBrainProvider(agent, task, brain, controller.signal)
+        .then(answer => {
+          if (agents.includes(agent) && agent.currentUserTask === task && task.status === "working") {
+            completeUserTask(agent, answer);
+          }
+        })
+        .catch(error => {
+          if (!agents.includes(agent) || agent.currentUserTask !== task || task.status !== "working") return;
+          if (error?.name === "AbortError" && !timedOut) return; // cancelled on purpose
+          if (timedOut) error = Object.assign(new Error("Timeout"), { name: "BrainTimeout" });
+          failUserTask(agent, friendlyBrainError(error, brain));
+        })
+        .finally(() => {
+          clearTimeout(timer);
+          if (agent.brainAbort === controller) agent.brainAbort = null;
+        });
     }
 
     // Returns true when a user-assigned task owns this frame, so the
@@ -3766,6 +4073,19 @@
       stopAgent(agent, dt);
       if (agent.role !== "Coordinator") faceToward(agent, agent.deskFacing, dt, 2.6);
       agent.poseHint = agent.role === "Coordinator" ? "talk" : "type";
+      if (agent.brainConfig?.useReal) {
+        // Real brain: start the API call at the desk and wait for it.
+        // The timer only eases the progress bar towards ~85%; the
+        // answer (or a friendly failure) ends the task, not the clock.
+        if (!agent.brainStarted) launchBrainRequest(agent, task);
+        agent.workTimer = Math.max(agent.workDuration * 0.15, agent.workTimer - dt);
+        const thinking = agent.workTimer > agent.workDuration * 0.62;
+        agent.state = thinking
+          ? `Thinking (${task.brainLabel}): “${truncate(task.prompt, 36)}”`
+          : `Working (${task.brainLabel}): “${truncate(task.prompt, 36)}”`;
+        setBubble(agent, thinking ? "💭 Thinking…" : "⚙️ Working…");
+        return true;
+      }
       agent.workTimer -= dt;
       const thinking = agent.workTimer > agent.workDuration * 0.62;
       agent.state = thinking
@@ -3988,6 +4308,14 @@
     const dashDoneEl = document.getElementById("dash-done");
     const dashQueueEl = document.getElementById("dash-queue");
     const themeToggleBtn = document.getElementById("theme-toggle");
+    const brainStatusEl = document.getElementById("brain-status");
+    const brainModeEl = document.getElementById("brain-mode");
+    const brainProviderEl = document.getElementById("brain-provider");
+    const brainModelEl = document.getElementById("brain-model");
+    const brainKeyEl = document.getElementById("brain-key");
+    const brainKeyToggleBtn = document.getElementById("brain-key-toggle");
+    const brainMessageEl = document.getElementById("brain-message");
+    const brainTaskHintEl = document.getElementById("brain-task-hint");
     let selectedAgent = null;
     let pointerDownPos = { x: 0, y: 0 };
 
@@ -4226,6 +4554,7 @@
             el("span", "", task.agentName),
             el("span", "", formatTime(task.createdAt))
           );
+          if (task.brainLabel) meta.append(el("span", "", `🧠 ${task.brainLabel}`));
           card.append(meta, el("div", "task-prompt", task.prompt));
           if (task.result) card.append(el("div", "task-result", task.result));
           taskBoardEl.append(card);
@@ -4524,6 +4853,10 @@
       if (!selectedAgent || selectedAgent.role === "Coordinator") return;
       const agent = selectedAgent;
       releaseClaimedSite(agent);
+      // Stop any in-flight real-AI call; its late answer is dropped.
+      agent.brainAbort?.abort();
+      agent.brainAbort = null;
+      agent.brainConfig = null;
       // Queued/running work for a removed agent is cancelled, not lost.
       let cancelledCount = 0;
       for (const task of tasks) {
@@ -4830,6 +5163,84 @@
       filterEl.addEventListener("change", renderRoster);
     }
 
+    // --- Brain v1 settings UI -------------------------------------------
+    // Mode/provider/model apply as soon as they change; the key applies
+    // on Save (so a half-typed key is never used). Saving a key also
+    // switches Real mode on, since that's clearly the intent.
+    function syncBrainUI(message = "") {
+      const brain = activeBrain();
+      brainModeEl.value = brainSettings.mode;
+      brainProviderEl.value = brainSettings.provider;
+      brainModelEl.value = brain.model;
+      brainKeyEl.value = brain.key;
+      brainKeyEl.type = "password";
+      brainKeyToggleBtn.textContent = "Show";
+      brainKeyToggleBtn.setAttribute("aria-pressed", "false");
+      if (brain.useReal) {
+        brainStatusEl.textContent = `🟢 Real AI on — ${brain.providerLabel} · ${brain.model}`;
+        brainStatusEl.classList.remove("mock");
+        brainTaskHintEl.textContent = `Real AI on (${brain.providerLabel} · ${brain.model}): this robot will answer for real. Ctrl+Enter also assigns.`;
+      } else if (brainSettings.mode === "real") {
+        brainStatusEl.textContent = `🟡 Real mode, but no ${brain.providerLabel} key saved yet — using mock answers until you save one.`;
+        brainStatusEl.classList.add("mock");
+        brainTaskHintEl.textContent = "No API key saved yet, so results are clearly labelled mock answers. Paste a free key in the AI Brain panel for real answers. Ctrl+Enter also assigns.";
+      } else {
+        brainStatusEl.textContent = brain.key
+          ? `🟡 Mock mode — your ${brain.providerLabel} key is saved; switch Mode to Real AI for real answers.`
+          : "🟡 Mock mode — add a free API key for real answers.";
+        brainStatusEl.classList.add("mock");
+        brainTaskHintEl.textContent = "Mock mode: results are clearly labelled pretend answers. Add a free key in the AI Brain panel for real answers. Ctrl+Enter also assigns.";
+      }
+      brainMessageEl.textContent = message;
+    }
+
+    brainModeEl.addEventListener("change", () => {
+      brainSettings.mode = brainModeEl.value === "real" ? "real" : "mock";
+      saveBrainSettings();
+      syncBrainUI(brainSettings.mode === "real" && !activeBrain().key
+        ? "Real mode on — now paste and save your key."
+        : "");
+    });
+    brainProviderEl.addEventListener("change", () => {
+      if (BRAIN_PROVIDERS[brainProviderEl.value]) {
+        brainSettings.provider = brainProviderEl.value;
+      }
+      saveBrainSettings();
+      syncBrainUI();
+    });
+    brainModelEl.addEventListener("change", () => {
+      const provider = brainSettings.provider;
+      brainSettings.models[provider] =
+        brainModelEl.value.trim().slice(0, 120) || BRAIN_PROVIDERS[provider].defaultModel;
+      saveBrainSettings();
+      syncBrainUI("Model saved.");
+    });
+    brainKeyToggleBtn.addEventListener("click", () => {
+      const showing = brainKeyEl.type === "text";
+      brainKeyEl.type = showing ? "password" : "text";
+      brainKeyToggleBtn.textContent = showing ? "Show" : "Hide";
+      brainKeyToggleBtn.setAttribute("aria-pressed", String(!showing));
+    });
+    document.getElementById("brain-save").addEventListener("click", () => {
+      const provider = brainSettings.provider;
+      const key = brainKeyEl.value.trim().slice(0, 300);
+      brainSettings.models[provider] =
+        brainModelEl.value.trim().slice(0, 120) || BRAIN_PROVIDERS[provider].defaultModel;
+      brainSettings.keys[provider] = key;
+      if (key) brainSettings.mode = "real";
+      saveBrainSettings();
+      syncBrainUI(key
+        ? `Saved. Real AI is on — assign a task and watch ${BRAIN_PROVIDERS[provider].label} answer.`
+        : "No key entered, so nothing changed. Paste your key first.");
+    });
+    document.getElementById("brain-clear").addEventListener("click", () => {
+      const provider = brainSettings.provider;
+      brainSettings.keys[provider] = "";
+      saveBrainSettings();
+      syncBrainUI(`${BRAIN_PROVIDERS[provider].label} key cleared from this browser. Mock answers until you save a key again.`);
+    });
+    syncBrainUI();
+
     let paused = false;
     let simulationSpeed = 1;
     const pauseBtn = document.getElementById("pause");
@@ -4971,6 +5382,13 @@
     // is auto-reloaded while the user might be typing a task.
     let externalChangeBanner = null;
     addEventListener("storage", event => {
+      // Brain settings changed in another tab: adopt them here too,
+      // so a stale tab can never resurrect a cleared key.
+      if (event.key === BRAIN_STORAGE_KEY) {
+        Object.assign(brainSettings, loadBrainSettings());
+        syncBrainUI();
+        return;
+      }
       if (event.key !== STORAGE_KEY || !event.newValue) return;
       if (event.newValue === lastSavedString) return;
       if (persistenceSuspended) return;

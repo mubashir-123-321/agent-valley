@@ -15,10 +15,12 @@ An interactive 3D multi-agent office built with **Three.js** in a single self-co
   - **Guards:** Patrol the HQ floor.
   - **Medic:** Cycles through teammates, walking over to check in on each one.
   - **Coordinator:** Oversees the team from the central HQ pad.
-- **Assign real tasks (Phase 1):** Click any agent in the 3D scene or the roster, type a free-text task, and assign it. The agent walks to a workstation, shows a thinking/working bubble, and returns a result in the task board. Multiple tasks queue per agent, and agents return to their background behaviour when their queue empties.
-  - > **Mock brain:** Phase 1 has no AI connected yet, so results are clearly labelled mock output that proves the full task lifecycle (queued → thinking → working → done). Connecting real models via API is the next phase.
+- **Assign tasks (Phase 1 + Brain v1):** Click any agent in the 3D scene or the roster, type a free-text task, and assign it. The agent walks to its home desk, shows a thinking/working bubble, and returns a result in the task board. Multiple tasks queue per agent, and agents return to their background behaviour when their queue empties.
+  - > **Real AI (Brain v1):** In the **🧠 AI Brain** panel (top-left), paste your own free API key and the robots answer for real, using their name, role, and personality as their system prompt. Providers: **Gemini** (default `gemini-2.5-flash-lite`), **Groq**, and **OpenRouter** — the model name is editable if a provider renames theirs. Results are labelled with the provider + model; wrong keys, rate limits, and network problems show a plain-English failure on the task instead of a fake success. Brain v1 answers from the model's knowledge only — no live web browsing, files, or code execution yet.
+  - > **Getting a free Gemini key:** Go to [aistudio.google.com/apikey](https://aistudio.google.com/apikey), sign in with a Google account, create an API key (free, no card), then paste it into the AI Brain panel and press **Save key**. That's it — assign a task and watch the robot answer.
+  - > **Key privacy:** Your key is stored **only in your browser's localStorage on your device** — never in this code, never on GitHub, and never sent anywhere except directly to the provider you picked. Don't share it in chat or screenshots. **Clear key** removes it from the browser. With no key (or Mock mode), results are clearly labelled mock/pretend answers. Note: free tiers may use prompts to improve the provider's products, so don't put private information in tasks.
 - **Task board & activity log:** Every assigned task with its agent, status (queued / working / done / cancelled), prompt, and result, plus a running feed of office activity.
-- **Agent editor:** Rename agents, change their role, and edit their personality/system prompt and model label (stored only for now — no API keys are used or saved).
+- **Agent editor:** Rename agents, change their role, and edit their personality/system prompt (used as their real system prompt in Brain v1) and model label.
 - **Spawn custom agents:** Add new agents (Scout, Harvester, Builder, Guard, or Medic) with a custom name and starting behaviour, up to 30 total.
 - **Persistence:** Your roster (including spawned, removed, and edited agents), tasks, activity, banked data cores, carried cores, and deployed AI modules are saved in `localStorage` and restored on reload. Queued tasks resume (all of them, however many); a task that was mid-flight is safely re-queued. If another tab changes the save, this tab pauses saving and offers a reload instead of overwriting it.
 - **Simulation controls:** Pause/resume, adjust speed from `0.25x` to `3x`, collapse the HUD, and orbit/zoom/pan the camera. The layout adapts to smaller screens.
@@ -45,5 +47,6 @@ Note: the Three.js library is loaded from a CDN, so an internet connection is ne
 
 ## Roadmap
 
-- **Phase 2 — Real AI:** a small backend/proxy holding API keys (never in the frontend), an OpenAI-compatible adapter so agents can use different providers or a local model, and streaming responses.
+- **Brain v2 — Streaming + memory:** answers appearing word by word, and each robot remembering its own conversation.
+- **Public mode:** a small backend/proxy holding the key as a secret, so Agent Valley can be shared by link without every visitor needing their own key.
 - **Phase 3 — Orchestration:** the Coordinator breaking a big goal into subtasks, delegating to the team, and combining results; tools (web search first) with user approval.
