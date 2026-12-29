@@ -1349,7 +1349,7 @@
     // (or Real mode with no key saved) keeps the pretend brain.
     const BRAIN_STORAGE_KEY = "agent-valley-brain-v1";
     const BRAIN_PROVIDERS = {
-      gemini: { label: "Gemini", defaultModel: "gemini-2.5-flash-lite" },
+      gemini: { label: "Gemini", defaultModel: "gemini-3.5-flash-lite" },
       groq: { label: "Groq", defaultModel: "llama-3.3-70b-versatile" },
       openrouter: { label: "OpenRouter", defaultModel: "meta-llama/llama-3.3-70b-instruct:free" }
     };
@@ -1370,6 +1370,10 @@
         for (const id of Object.keys(BRAIN_PROVIDERS)) {
           if (typeof data.models?.[id] === "string" && data.models[id].trim()) {
             fresh.models[id] = data.models[id].trim().slice(0, 120);
+          }
+          // Google retired the old default for new keys; upgrade saved copies.
+          if (id === "gemini" && fresh.models[id] === "gemini-2.5-flash-lite") {
+            fresh.models[id] = BRAIN_PROVIDERS.gemini.defaultModel;
           }
           if (typeof data.keys?.[id] === "string") {
             fresh.keys[id] = data.keys[id].trim().slice(0, 300);
